@@ -25,6 +25,7 @@ void expect_error(Action action, std::string_view message) {
     } catch (const ProtocolError& error) {
         check(std::string_view(error.what()).find(message) != std::string_view::npos,
               error.what());
+        std::cout << "Rejected as expected: " << error.what() << '\n';
         return;
     }
     throw std::runtime_error(std::string("expected error: ") + std::string(message));

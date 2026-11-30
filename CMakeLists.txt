@@ -22,3 +22,6 @@ if(BUILD_TESTING)
              "$<TARGET_FILE:overlay_node>" "$<TARGET_FILE:protocol_tests>")
     set_tests_properties(tcp_demo PROPERTIES TIMEOUT 15)
 endif()
+
+add_executable(compare_formats EXCLUDE_FROM_ALL scripts/compare_formats.cpp)
+target_link_libraries(compare_formats PRIVATE nlohmann_json::nlohmann_json)
