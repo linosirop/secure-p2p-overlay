@@ -1,7 +1,10 @@
 #include "transport.hpp"
+#include "identity.hpp"
+#include "security.hpp"
 
 #include <algorithm>
 #include <iostream>
+#include <filesystem>
 #include <random>
 #include <thread>
 
@@ -143,8 +146,15 @@ void tcp_tests(unsigned short port) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     tcp::socket healthy(context);
     connect(healthy, endpoint, timeout);
-    send(healthy, request, version, limit, timeout);
-    verify_reply(request, receive(healthy, version, limit, timeout));
+    const auto identity_dir = std::filesystem::temp_directory_path() / "overlay-secure-client-test";
+    std::filesystem::remove_all(identity_dir);
+    const auto identity = Identity::load_or_create(identity_dir);
+    auto session = client_handshake(healthy, identity, version, limit, timeout);
+    send(healthy, protect_frame(request, session), version, limit, timeout);
+    auto reply = receive(healthy, version, limit, timeout);
+    if (reply) *reply = unprotect_frame(std::move(*reply), session);
+    verify_reply(request, reply);
+    std::filesystem::remove_all(identity_dir);
 }
 } // namespace
 
