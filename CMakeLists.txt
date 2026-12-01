@@ -14,6 +14,7 @@ add_library(overlay
     src/dht_rpc.cpp
     src/records.cpp
     src/security.cpp
+    src/tunnel.cpp
 )
 target_compile_features(overlay PUBLIC cxx_std_20)
 target_include_directories(overlay PUBLIC src)
@@ -50,6 +51,9 @@ if(BUILD_TESTING)
     add_executable(security_tests tests/security_tests.cpp)
     target_link_libraries(security_tests PRIVATE overlay)
     add_test(NAME aead_handshake_replay COMMAND security_tests)
+    add_executable(tunnel_tests tests/tunnel_tests.cpp)
+    target_link_libraries(tunnel_tests PRIVATE overlay)
+    add_test(NAME tunnel_route_lifecycle COMMAND tunnel_tests)
     add_test(NAME tcp_demo COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/demo.sh"
              "$<TARGET_FILE:overlay_node>" "$<TARGET_FILE:protocol_tests>")
     set_tests_properties(tcp_demo PROPERTIES TIMEOUT 15)
