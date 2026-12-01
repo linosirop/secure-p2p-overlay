@@ -113,7 +113,7 @@ Bytes encode_tunnel_data(const TunnelData& data) {
 }
 
 TunnelData decode_tunnel_data(const Bytes& payload) {
-    constexpr std::size_t prefix_size = 40;
+    constexpr std::size_t prefix_size = 36;
     if (payload.size() < prefix_size) throw ProtocolError("truncated tunnel data");
     TunnelData data;
     std::copy_n(payload.begin(), data.tunnel_id.size(), data.tunnel_id.begin());
