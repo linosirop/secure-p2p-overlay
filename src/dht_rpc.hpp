@@ -1,6 +1,7 @@
 #pragma once
 
 #include "routing.hpp"
+#include "protocol.hpp"
 
 #include <cstddef>
 #include <vector>
