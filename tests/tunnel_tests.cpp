@@ -21,13 +21,13 @@ Contact contact(std::uint8_t value) {
     return result;
 }
 
-TunnelRoute route(std::uint8_t tunnel_id, std::vector<Contact> relays = {contact(2), contact(3)}) {
+TunnelRoute route(std::uint8_t tunnel_id, std::vector<Contact> relays = {contact(2), contact(3), contact(4)}) {
     TunnelRoute result;
     result.id.back() = tunnel_id;
     result.initiator = contact(1);
     result.relays = std::move(relays);
-    result.destination = contact(4);
-    result.max_hops = 4;
+    result.destination = contact(5);
+    result.max_hops = 5;
     result.expires_at = 600;
     return result;
 }
@@ -44,7 +44,7 @@ int main() {
             ("overlay-tunnel-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(temporary);
         std::vector<Identity> identities;
-        for (int i = 0; i < 4; ++i) identities.push_back(Identity::load_or_create(temporary / std::to_string(i)));
+        for (int i = 0; i < 5; ++i) identities.push_back(Identity::load_or_create(temporary / std::to_string(i)));
         const auto make_contact = [&](std::size_t index) {
             return Contact{identities[index].node_id(), identities[index].public_key(), "127.0.0.1",
                            static_cast<std::uint16_t>(19000 + index)};
@@ -52,9 +52,9 @@ int main() {
         TunnelRoute wire_route;
         wire_route.id.back() = 9;
         wire_route.initiator = make_contact(0);
-        wire_route.relays = {make_contact(1), make_contact(2)};
-        wire_route.destination = make_contact(3);
-        wire_route.max_hops = 4;
+        wire_route.relays = {make_contact(1), make_contact(2), make_contact(3)};
+        wire_route.destination = make_contact(4);
+        wire_route.max_hops = 5;
         wire_route.expires_at = 600;
         const auto decoded = decode_tunnel_build(encode_tunnel_build({wire_route, 1}));
         if (decoded.position != 1 || decoded.route.id != wire_route.id ||
@@ -65,7 +65,7 @@ int main() {
 
         auto first = route(1);
         validate_tunnel_route(first, 100, 2);
-        auto loop = route(2, {contact(2), contact(2)});
+        auto loop = route(2, {contact(2), contact(2), contact(3)});
         rejected([&] { validate_tunnel_route(loop, 100, 2); });
         auto expired = route(3);
         expired.expires_at = 100;
@@ -75,10 +75,13 @@ int main() {
         lifecycle.relay_acknowledged();
         if (lifecycle.state() != TunnelState::building) throw std::runtime_error("activated too early");
         lifecycle.relay_acknowledged();
+        if (lifecycle.state() != TunnelState::building) throw std::runtime_error("activated too early");
+        lifecycle.relay_acknowledged();
         if (lifecycle.state() != TunnelState::active) throw std::runtime_error("did not activate");
         lifecycle.relay_failed();
         if (lifecycle.state() != TunnelState::degraded) throw std::runtime_error("did not degrade");
-        lifecycle.rebuild_started(route(5, {contact(5), contact(6)}));
+        lifecycle.rebuild_started(route(5, {contact(5), contact(6), contact(7)}));
+        lifecycle.relay_acknowledged();
         lifecycle.relay_acknowledged();
         lifecycle.relay_acknowledged();
         if (lifecycle.state() != TunnelState::active) throw std::runtime_error("rebuild did not activate");
