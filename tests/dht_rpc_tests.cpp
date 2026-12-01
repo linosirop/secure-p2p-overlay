@@ -24,6 +24,10 @@ int main() {
               "FIND_NODE target did not round-trip");
 
         Contact peer{identity.node_id(), identity.public_key(), "127.0.0.1", 19001};
+        FindNodeRequest request_with_identity{request.target, peer};
+        const auto decoded_request = decode_find_node_request(encode_find_node_request(request_with_identity));
+        check(decoded_request.requester && *decoded_request.requester == peer,
+              "FIND_NODE requester identity did not round-trip");
         const auto encoded = encode_find_node_response({peer});
         const auto decoded = decode_find_node_response(encoded);
         check(decoded.size() == 1 && decoded.front() == peer,
