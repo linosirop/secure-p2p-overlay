@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "dht_rpc.hpp"
 #include "security.hpp"
+#include "tunnel.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <syncstream>
@@ -45,6 +47,8 @@ struct NodeState {
     Contact self;
     std::mutex routing_mutex;
     RecordStore records;
+    std::mutex tunnels_mutex;
+    std::map<TunnelId, TunnelRoute> tunnels;
 };
 
 std::uint64_t current_seconds() {
@@ -102,9 +106,33 @@ void log_frame(const char* action, const Frame& frame) {
                       frame.kind == Kind::find_node_response ? "FIND_NODE_RESPONSE" :
                       frame.kind == Kind::store_request ? "STORE_REQUEST" :
                       frame.kind == Kind::store_response ? "STORE_RESPONSE" :
-                      frame.kind == Kind::find_value_request ? "FIND_VALUE_REQUEST" : "FIND_VALUE_RESPONSE";
+                      frame.kind == Kind::find_value_request ? "FIND_VALUE_REQUEST" :
+                      frame.kind == Kind::find_value_response ? "FIND_VALUE_RESPONSE" :
+                      frame.kind == Kind::tunnel_build ? "TUNNEL_BUILD" :
+                      frame.kind == Kind::tunnel_build_ok ? "TUNNEL_BUILD_OK" :
+                      frame.kind == Kind::tunnel_build_fail ? "TUNNEL_BUILD_FAIL" :
+                      frame.kind == Kind::tunnel_close ? "TUNNEL_CLOSE" : "UNKNOWN";
     std::osyncstream(std::cout) << action << ' ' << kind
                                << " id=" << id_string(frame.id) << '\n' << std::flush;
+}
+
+Frame tunnel_rpc(const Config& config, const Contact& peer, Frame request,
+                 std::optional<NodeId> expected_peer = std::nullopt) {
+    boost::asio::io_context context;
+    tcp::socket socket(context);
+    connect(socket, {boost::asio::ip::make_address(peer.host), peer.port}, config.timeout);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    auto session = client_handshake(socket, identity, config.version, config.limit,
+                                    config.timeout, expected_peer);
+    send(socket, protect_frame(request, session), config.version, config.limit, config.timeout);
+    auto response = receive(socket, config.version, config.limit, config.timeout);
+    if (response) *response = unprotect_frame(std::move(*response), session);
+    if (!response || response->flags != response_flag || response->id != request.id ||
+        (response->kind != Kind::tunnel_build_ok && response->kind != Kind::tunnel_build_fail &&
+         response->kind != Kind::tunnel_ack)) {
+        throw ProtocolError("invalid tunnel response");
+    }
+    return std::move(*response);
 }
 
 void serve_client(tcp::socket socket, const Config& config,
@@ -197,6 +225,53 @@ void serve_client(tcp::socket socket, const Config& config,
                 frame->kind = Kind::find_value_response;
                 frame->flags = response_flag;
                 frame->payload = encode_find_value_response(response);
+                send_protected(std::move(*frame));
+            } else if (frame->kind == Kind::tunnel_build) {
+                const auto request = decode_tunnel_build(frame->payload);
+                validate_tunnel_route(request.route, current_seconds(), 3);
+                if (request.position > request.route.relays.size()) {
+                    throw ProtocolError("TUNNEL_BUILD route position is out of range");
+                }
+                const Contact& current = request.position < request.route.relays.size()
+                    ? request.route.relays[request.position] : request.route.destination;
+                if (current.id != state->self.id) {
+                    throw ProtocolError("TUNNEL_BUILD sent to the wrong relay");
+                }
+                const auto& expected_previous = request.position == 0
+                    ? request.route.initiator : request.route.relays[request.position - 1];
+                if (session.peer_id != expected_previous.id ||
+                    session.peer_public_key != expected_previous.public_key) {
+                    throw ProtocolError("TUNNEL_BUILD previous hop identity mismatch");
+                }
+                boost::system::error_code endpoint_error;
+                const auto remote = socket.remote_endpoint(endpoint_error);
+                if (endpoint_error || expected_previous.host != remote.address().to_string()) {
+                    throw ProtocolError("TUNNEL_BUILD previous hop address mismatch");
+                }
+                Frame result{Kind::tunnel_build_ok, frame->id,
+                             Bytes(request.route.id.begin(), request.route.id.end()), response_flag};
+                if (request.position < request.route.relays.size()) {
+                    const Contact& next = request.position + 1 < request.route.relays.size()
+                        ? request.route.relays[request.position + 1] : request.route.destination;
+                    Frame forwarded{Kind::tunnel_build, frame->id,
+                                    encode_tunnel_build({request.route, request.position + 1})};
+                    result = tunnel_rpc(config, next, std::move(forwarded), next.id);
+                }
+                if (result.kind != Kind::tunnel_build_ok || result.payload.size() != request.route.id.size() ||
+                    !std::equal(result.payload.begin(), result.payload.end(), request.route.id.begin())) {
+                    frame->kind = Kind::tunnel_build_fail;
+                    frame->flags = response_flag;
+                    frame->payload = Bytes{'b','u','i','l','d',' ','r','e','j','e','c','t','e','d'};
+                    send_protected(std::move(*frame));
+                    continue;
+                }
+                {
+                    std::lock_guard lock(state->tunnels_mutex);
+                    state->tunnels[request.route.id] = request.route;
+                }
+                frame->kind = Kind::tunnel_build_ok;
+                frame->flags = response_flag;
+                frame->payload = Bytes(request.route.id.begin(), request.route.id.end());
                 send_protected(std::move(*frame));
             } else {
                 throw ProtocolError("unsupported request type");
@@ -475,6 +550,52 @@ void ping(const Config& config, unsigned short peer_port, const std::string& tex
     std::cout << "text=" << nlohmann::json(decode_text(reply->payload)).dump() << '\n';
 }
 
+Contact contact_from_config(const char* path) {
+    const auto config = load_config(path);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    return {identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+}
+
+void build_tunnel(const Config& config, const char* route_path) {
+    std::ifstream input(route_path);
+    if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
+    const auto json = nlohmann::json::parse(input);
+    if (!json.is_object() || json.size() != 3 || !json.contains("relays") ||
+        !json.contains("destination") || !json.contains("ttl_seconds") ||
+        !json["relays"].is_array() || !json["destination"].is_string() ||
+        !json["ttl_seconds"].is_number_unsigned()) {
+        throw std::runtime_error("route file needs relays, destination, and ttl_seconds");
+    }
+    const auto ttl = json["ttl_seconds"].get<std::uint32_t>();
+    if (ttl == 0 || ttl > 3600 || json["relays"].size() != 3) {
+        throw std::runtime_error("advanced tunnel needs three relays and TTL up to one hour");
+    }
+    const auto identity = Identity::load_or_create(config.state_dir);
+    TunnelRoute route;
+    const auto uuid = boost::uuids::random_generator{}();
+    std::copy(uuid.begin(), uuid.end(), route.id.begin());
+    route.initiator = {identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+    for (const auto& relay : json["relays"]) {
+        if (!relay.is_string()) throw std::runtime_error("relay entries must be config file paths");
+        route.relays.push_back(contact_from_config(relay.get<std::string>().c_str()));
+    }
+    route.destination = contact_from_config(json["destination"].get<std::string>().c_str());
+    route.max_hops = static_cast<std::uint8_t>(route.relays.size());
+    route.expires_at = current_seconds() + ttl;
+    validate_tunnel_route(route, current_seconds(), 3);
+    Frame request{Kind::tunnel_build, {}, encode_tunnel_build({route, 0})};
+    std::copy(uuid.begin(), uuid.end(), request.id.begin());
+    const auto result = tunnel_rpc(config, route.relays.front(), std::move(request), route.relays.front().id);
+    if (result.kind != Kind::tunnel_build_ok || result.payload.size() != route.id.size() ||
+        !std::equal(result.payload.begin(), result.payload.end(), route.id.begin())) {
+        throw ProtocolError("tunnel build was rejected");
+    }
+    boost::uuids::uuid tunnel_uuid{};
+    std::copy(route.id.begin(), route.id.end(), tunnel_uuid.begin());
+    std::cout << "tunnel_id=" << boost::uuids::to_string(tunnel_uuid) << " state=active relays="
+              << route.relays.size() << "\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -496,12 +617,15 @@ int main(int argc, char** argv) {
             publish_record(load_config(argv[1]), port_from(argv[3]), std::move(alias));
         } else if (command == "find-value" && argc == 5) {
             lookup_value(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
+        } else if (command == "build-tunnel" && argc == 4) {
+            build_tunnel(load_config(argv[1]), argv[3]);
         } else {
             std::cerr << "Usage: overlay_node CONFIG serve | overlay_node CONFIG id | "
                          "overlay_node CONFIG ping PORT TEXT | "
                          "overlay_node CONFIG find-node PORT TARGET_NODE_ID_HEX | "
                          "overlay_node CONFIG publish PORT [ALIAS] | "
-                         "overlay_node CONFIG find-value PORT RECORD_KEY_HEX\n";
+                         "overlay_node CONFIG find-value PORT RECORD_KEY_HEX | "
+                         "overlay_node CONFIG build-tunnel ROUTE_JSON\n";
             return 2;
         }
     } catch (const std::exception& error) {
