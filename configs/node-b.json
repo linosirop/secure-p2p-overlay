@@ -4,5 +4,10 @@
   "timeout_seconds": 2,
   "version": 1,
   "max_frame_payload": 65536,
-  "max_connections": 8
+  "max_connections": 8,
+  "state_dir": ".state/node-b",
+  "node_id_bits": 256,
+  "k_bucket_size": 4,
+  "alpha": 3,
+  "replication_factor": 3
 }
