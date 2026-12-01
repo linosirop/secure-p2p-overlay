@@ -4,12 +4,14 @@
 #include "protocol.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace overlay {
 
 struct FindNodeRequest {
     NodeId target{};
+    std::optional<Contact> requester;
 };
 
 Bytes encode_find_node_request(const FindNodeRequest& request);

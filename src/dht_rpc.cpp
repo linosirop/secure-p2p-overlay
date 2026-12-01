@@ -64,17 +64,21 @@ Json parse(const Bytes& payload) {
 } // namespace
 
 Bytes encode_find_node_request(const FindNodeRequest& request) {
-    return dump(Json{{"target", node_id_hex(request.target)}});
+    Json value{{"target", node_id_hex(request.target)}};
+    if (request.requester) value["requester"] = to_json(*request.requester);
+    return dump(value);
 }
 
 FindNodeRequest decode_find_node_request(const Bytes& payload) {
     const auto value = parse(payload);
-    if (!value.is_object() || value.size() != 1 || !value.contains("target") ||
+    if (!value.is_object() || (value.size() != 1 && value.size() != 2) || !value.contains("target") ||
         !value["target"].is_string()) {
         throw ProtocolError("invalid FIND_NODE request");
     }
     try {
-        return {node_id_from_hex(value["target"].get<std::string>())};
+        FindNodeRequest request{node_id_from_hex(value["target"].get<std::string>()), std::nullopt};
+        if (value.contains("requester")) request.requester = contact_from_json(value["requester"]);
+        return request;
     } catch (const std::exception&) {
         throw ProtocolError("invalid FIND_NODE target");
     }

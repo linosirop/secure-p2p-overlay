@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "dht_rpc.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -6,6 +7,8 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <mutex>
+#include <set>
 #include <syncstream>
 
 #include <boost/uuid/random_generator.hpp>
@@ -23,6 +26,21 @@ struct Config {
     std::uint32_t limit;
     Timeout timeout;
     std::size_t capacity;
+    std::filesystem::path state_dir;
+    std::size_t bucket_size;
+    std::size_t alpha;
+};
+
+struct NodeState {
+    explicit NodeState(const Config& config)
+        : identity(Identity::load_or_create(config.state_dir)),
+          routing(identity.node_id(), config.bucket_size),
+          self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port} {}
+
+    Identity identity;
+    RoutingTable routing;
+    Contact self;
+    std::mutex routing_mutex;
 };
 
 unsigned short port_from(std::string_view input) {
@@ -56,7 +74,10 @@ Config load_config(const char* path) {
             static_cast<std::uint8_t>(bounded_int(json.at("version"), 255)),
             static_cast<std::uint32_t>(bounded_int(json.at("max_frame_payload"), max_frame_payload)),
             std::chrono::ceil<Timeout>(std::chrono::duration<double>(seconds)),
-            static_cast<std::size_t>(bounded_int(json.at("max_connections"), 1024))};
+            static_cast<std::size_t>(bounded_int(json.at("max_connections"), 1024)),
+            json.at("state_dir").get<std::string>(),
+            static_cast<std::size_t>(bounded_int(json.at("k_bucket_size"), 4)),
+            static_cast<std::size_t>(bounded_int(json.at("alpha"), 16))};
 }
 
 std::string id_string(const RequestId& id) {
@@ -66,23 +87,54 @@ std::string id_string(const RequestId& id) {
 }
 
 void log_frame(const char* action, const Frame& frame) {
-    std::osyncstream(std::cout) << action << (frame.kind == Kind::ping ? " PING" : " PONG")
+    const auto kind = frame.kind == Kind::ping ? "PING" : frame.kind == Kind::pong ? "PONG" :
+                      frame.kind == Kind::find_node_request ? "FIND_NODE_REQUEST" : "FIND_NODE_RESPONSE";
+    std::osyncstream(std::cout) << action << ' ' << kind
                                << " id=" << id_string(frame.id) << '\n' << std::flush;
 }
 
-void serve_client(tcp::socket socket, const Config& config) {
+void serve_client(tcp::socket socket, const Config& config,
+                  const std::shared_ptr<NodeState>& state) {
     try {
         socket.non_blocking(true);
         while (auto frame = receive(socket, config.version, config.limit, config.timeout)) {
-            if (frame->kind != Kind::ping || frame->flags != 0) {
-                throw ProtocolError("expected PING");
-            }
-            decode_text(frame->payload);
             log_frame("received", *frame);
-            frame->kind = Kind::pong;
-            frame->flags = response_flag;
-            send(socket, *frame, config.version, config.limit, config.timeout);
-            log_frame("sent", *frame);
+            if (frame->flags != 0) throw ProtocolError("request flags must be zero");
+            if (frame->kind == Kind::ping) {
+                decode_text(frame->payload);
+                frame->kind = Kind::pong;
+                frame->flags = response_flag;
+                send(socket, *frame, config.version, config.limit, config.timeout);
+                log_frame("sent", *frame);
+            } else if (frame->kind == Kind::find_node_request) {
+                const auto request = decode_find_node_request(frame->payload);
+                if (!request.requester) throw ProtocolError("FIND_NODE requester is required");
+                boost::system::error_code endpoint_error;
+                const auto remote = socket.remote_endpoint(endpoint_error);
+                if (endpoint_error || request.requester->host != remote.address().to_string()) {
+                    throw ProtocolError("FIND_NODE requester address mismatch");
+                }
+                std::vector<Contact> closest;
+                {
+                    std::lock_guard lock(state->routing_mutex);
+                    state->routing.insert(*request.requester);
+                    closest = state->routing.closest(request.target, config.bucket_size - 1);
+                }
+                std::erase_if(closest, [&](const Contact& contact) {
+                    return contact.id == request.requester->id;
+                });
+                closest.push_back(state->self);
+                std::sort(closest.begin(), closest.end(), [&](const Contact& left, const Contact& right) {
+                    return closer_to(request.target, left.id, right.id);
+                });
+                frame->kind = Kind::find_node_response;
+                frame->flags = response_flag;
+                frame->payload = encode_find_node_response(closest);
+                send(socket, *frame, config.version, config.limit, config.timeout);
+                log_frame("sent", *frame);
+            } else {
+                throw ProtocolError("unsupported request type");
+            }
         }
     } catch (const std::exception& error) {
         std::osyncstream(std::cerr) << "connection closed: " << error.what() << '\n';
@@ -90,6 +142,7 @@ void serve_client(tcp::socket socket, const Config& config) {
 }
 
 void serve(const Config& config) {
+    const auto state = std::make_shared<NodeState>(config);
     boost::asio::io_context context;
     tcp::acceptor listener(context);
     listener.open(config.host.is_v4() ? tcp::v4() : tcp::v6());
@@ -109,8 +162,68 @@ void serve(const Config& config) {
             continue;
         }
         workers.push_back(std::async(std::launch::async, serve_client, std::move(socket),
-                                     std::cref(config)));
+                                     std::cref(config), state));
     }
+
+std::vector<Contact> find_node_rpc(const Config& config, const Contact& requester,
+                                   const boost::asio::ip::tcp::endpoint& endpoint,
+                                   const NodeId& target) {
+    const auto uuid = boost::uuids::random_generator{}();
+    RequestId id{};
+    std::copy(uuid.begin(), uuid.end(), id.begin());
+    Frame request{Kind::find_node_request, id,
+                  encode_find_node_request({target, requester})};
+    boost::asio::io_context context;
+    tcp::socket socket(context);
+    connect(socket, endpoint, config.timeout);
+    send(socket, request, config.version, config.limit, config.timeout);
+    auto response = receive(socket, config.version, config.limit, config.timeout);
+    if (!response || response->kind != Kind::find_node_response ||
+        response->flags != response_flag || response->id != request.id) {
+        throw ProtocolError("invalid FIND_NODE response");
+    }
+    log_frame("received", *response);
+    return decode_find_node_response(response->payload, config.bucket_size);
+}
+
+void lookup_node(const Config& config, unsigned short bootstrap_port, const NodeId& target) {
+    const auto identity = Identity::load_or_create(config.state_dir);
+    const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+    RoutingTable candidates(identity.node_id(), config.bucket_size);
+    std::set<NodeId> queried;
+    std::size_t rpc_count = 0;
+    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint) {
+        const auto contacts = find_node_rpc(config, self, endpoint, target);
+        ++rpc_count;
+        for (const auto& contact : contacts) candidates.insert(contact);
+    };
+
+    learn({config.host, bootstrap_port});
+    for (std::size_t round = 0; round < 64; ++round) {
+        std::vector<Contact> batch;
+        for (const auto& contact : candidates.closest(target, candidates.size())) {
+            if (!queried.contains(contact.id)) batch.push_back(contact);
+            if (batch.size() == config.alpha) break;
+        }
+        if (batch.empty()) break;
+        for (const auto& contact : batch) {
+            queried.insert(contact.id);
+            try {
+                learn({boost::asio::ip::make_address(contact.host), contact.port});
+            } catch (const std::exception& error) {
+                candidates.remove(contact.id);
+                std::osyncstream(std::cerr) << "FIND_NODE peer failed: " << error.what() << '\n';
+            }
+        }
+    }
+    const auto nearest = candidates.closest(target, config.bucket_size);
+    std::cout << "lookup target=" << node_id_hex(target) << " rpc_count=" << rpc_count
+              << " contacts=" << nearest.size() << '\n';
+    for (const auto& contact : nearest) {
+        std::cout << "contact=" << node_id_hex(contact.id) << " endpoint="
+                  << contact.host << ':' << contact.port << '\n';
+    }
+}
 }
 
 void ping(const Config& config, unsigned short peer_port, const std::string& text) {
@@ -135,10 +248,18 @@ int main(int argc, char** argv) {
         const std::string_view command = argc >= 3 ? argv[2] : "";
         if (command == "serve" && argc == 3) {
             serve(load_config(argv[1]));
+        } else if (command == "id" && argc == 3) {
+            const auto config = load_config(argv[1]);
+            const auto identity = Identity::load_or_create(config.state_dir);
+            std::cout << node_id_hex(identity.node_id()) << '\n';
         } else if (command == "ping" && argc == 5) {
             ping(load_config(argv[1]), port_from(argv[3]), argv[4]);
+        } else if (command == "find-node" && argc == 5) {
+            lookup_node(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
         } else {
-            std::cerr << "Usage: overlay_node CONFIG serve | overlay_node CONFIG ping PORT TEXT\n";
+            std::cerr << "Usage: overlay_node CONFIG serve | overlay_node CONFIG id | "
+                         "overlay_node CONFIG ping PORT TEXT | "
+                         "overlay_node CONFIG find-node PORT TARGET_NODE_ID_HEX\n";
             return 2;
         }
     } catch (const std::exception& error) {
