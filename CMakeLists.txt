@@ -49,6 +49,9 @@ if(BUILD_TESTING)
     add_test(NAME tcp_demo COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/demo.sh"
              "$<TARGET_FILE:overlay_node>" "$<TARGET_FILE:protocol_tests>")
     set_tests_properties(tcp_demo PROPERTIES TIMEOUT 15)
+    add_test(NAME dht_demo COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/dht_demo.sh"
+             "$<TARGET_FILE:overlay_node>")
+    set_tests_properties(dht_demo PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(compare_formats EXCLUDE_FROM_ALL scripts/compare_formats.cpp)
