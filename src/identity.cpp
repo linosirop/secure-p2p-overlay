@@ -81,6 +81,27 @@ PkeyPtr create_ed25519_key() {
     return share(raw_key);
 }
 
+PkeyPtr create_x25519_key() {
+    PkeyCtxPtr context(EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, nullptr), EVP_PKEY_CTX_free);
+    if (!context || EVP_PKEY_keygen_init(context.get()) != 1) {
+        throw std::runtime_error("could not initialize X25519 key generation");
+    }
+    EVP_PKEY* raw_key = nullptr;
+    if (EVP_PKEY_keygen(context.get(), &raw_key) != 1) {
+        throw std::runtime_error("could not generate X25519 encryption key");
+    }
+    return share(raw_key);
+}
+
+PublicKey encode_x25519_public_key(EVP_PKEY* key) {
+    PublicKey result(32);
+    std::size_t size = result.size();
+    if (EVP_PKEY_get_raw_public_key(key, result.data(), &size) != 1 || size != result.size()) {
+        throw std::runtime_error("could not encode X25519 public key");
+    }
+    return result;
+}
+
 void write_private_key(const std::filesystem::path& path, EVP_PKEY* key) {
     BioPtr file(BIO_new_file(path.string().c_str(), "wb"), BIO_free);
     if (!file || PEM_write_bio_PrivateKey(file.get(), key, nullptr, nullptr, 0, nullptr, nullptr) != 1) {
@@ -93,22 +114,24 @@ void write_private_key(const std::filesystem::path& path, EVP_PKEY* key) {
 #endif
 }
 
-PkeyPtr read_private_key(const std::filesystem::path& path) {
+PkeyPtr read_private_key(const std::filesystem::path& path, int expected_type) {
     BioPtr file(BIO_new_file(path.string().c_str(), "rb"), BIO_free);
     if (!file) {
         throw std::runtime_error("could not open identity private key");
     }
     auto key = share(PEM_read_bio_PrivateKey(file.get(), nullptr, nullptr, nullptr));
-    if (EVP_PKEY_base_id(key.get()) != EVP_PKEY_ED25519) {
-        throw std::runtime_error("stored identity key is not Ed25519");
+    if (EVP_PKEY_base_id(key.get()) != expected_type) {
+        throw std::runtime_error("stored identity key has an unexpected algorithm");
     }
     return key;
 }
 
 } // namespace
 
-Identity::Identity(std::shared_ptr<EVP_PKEY> key, PublicKey public_key, NodeId node_id)
-    : key_(std::move(key)), public_key_(std::move(public_key)), node_id_(node_id) {}
+Identity::Identity(std::shared_ptr<EVP_PKEY> key, std::shared_ptr<EVP_PKEY> box_key,
+                   PublicKey public_key, PublicKey box_public_key, NodeId node_id)
+    : key_(std::move(key)), box_key_(std::move(box_key)), public_key_(std::move(public_key)),
+      box_public_key_(std::move(box_public_key)), node_id_(node_id) {}
 
 Identity Identity::load_or_create(const std::filesystem::path& state_dir) {
     std::error_code error;
@@ -125,17 +148,28 @@ Identity Identity::load_or_create(const std::filesystem::path& state_dir) {
 #endif
 
     const auto key_path = state_dir / "identity-ed25519.pem";
+    const auto box_key_path = state_dir / "identity-x25519.pem";
     PkeyPtr key;
     if (std::filesystem::exists(key_path)) {
-        key = read_private_key(key_path);
+        key = read_private_key(key_path, EVP_PKEY_ED25519);
     } else {
         key = create_ed25519_key();
         write_private_key(key_path, key.get());
     }
 
+    PkeyPtr box_key;
+    if (std::filesystem::exists(box_key_path)) {
+        box_key = read_private_key(box_key_path, EVP_PKEY_X25519);
+    } else {
+        box_key = create_x25519_key();
+        write_private_key(box_key_path, box_key.get());
+    }
+
     auto public_key = encode_public_key(key.get());
+    auto box_public_key = encode_x25519_public_key(box_key.get());
     const auto id = id_from_public_key(public_key);
-    return Identity(std::move(key), std::move(public_key), id);
+    return Identity(std::move(key), std::move(box_key), std::move(public_key),
+                    std::move(box_public_key), id);
 }
 
 NodeId Identity::id_from_public_key(std::span<const std::uint8_t> encoded_public_key) {

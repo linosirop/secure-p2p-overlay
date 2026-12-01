@@ -47,4 +47,13 @@ SessionKeys server_handshake(tcp::socket& socket, const Identity& identity,
 Frame protect_frame(Frame frame, SessionKeys& session);
 Frame unprotect_frame(Frame frame, SessionKeys& session);
 
+Bytes tunnel_key_binding_message(std::span<const std::uint8_t> box_public_key);
+Bytes seal_tunnel_payload(std::span<const std::uint8_t> recipient_public_key,
+                          std::span<const std::uint8_t> context,
+                          std::span<const std::uint8_t> plaintext);
+Bytes open_tunnel_payload(EVP_PKEY* recipient_private_key,
+                          std::span<const std::uint8_t> recipient_public_key,
+                          std::span<const std::uint8_t> context,
+                          std::span<const std::uint8_t> sealed_payload);
+
 } // namespace overlay

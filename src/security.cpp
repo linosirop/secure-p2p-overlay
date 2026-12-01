@@ -389,4 +389,124 @@ Frame unprotect_frame(Frame frame, SessionKeys& session) {
     return frame;
 }
 
+Bytes tunnel_key_binding_message(std::span<const std::uint8_t> box_public_key) {
+    if (box_public_key.size() != 32) throw ProtocolError("invalid tunnel encryption public key");
+    Bytes message;
+    append(message, "secure-p2p-overlay/tunnel-key/v1\0");
+    append(message, box_public_key);
+    return message;
+}
+
+namespace {
+Bytes tunnel_e2e_context(std::span<const std::uint8_t> ephemeral_public,
+                         std::span<const std::uint8_t> recipient_public,
+                         std::span<const std::uint8_t> application_context) {
+    Bytes transcript;
+    append(transcript, "secure-p2p-overlay/tunnel-payload/v1\0");
+    append(transcript, ephemeral_public);
+    append(transcript, recipient_public);
+    append(transcript, application_context);
+    return transcript;
+}
+
+Bytes chacha_encrypt(std::span<const std::uint8_t> key,
+                     std::span<const std::uint8_t> nonce,
+                     std::span<const std::uint8_t> aad,
+                     std::span<const std::uint8_t> plaintext) {
+    EVP_CIPHER_CTX* raw = EVP_CIPHER_CTX_new();
+    if (!raw) throw std::runtime_error("tunnel encryption context allocation failed");
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> context(raw, EVP_CIPHER_CTX_free);
+    Bytes result(plaintext.size() + 16);
+    int length = 0;
+    int total = 0;
+    if (EVP_EncryptInit_ex(context.get(), EVP_chacha20_poly1305(), nullptr, nullptr, nullptr) != 1 ||
+        EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_IVLEN, static_cast<int>(nonce.size()), nullptr) != 1 ||
+        EVP_EncryptInit_ex(context.get(), nullptr, nullptr, key.data(), nonce.data()) != 1 ||
+        EVP_EncryptUpdate(context.get(), nullptr, &length, aad.data(), static_cast<int>(aad.size())) != 1 ||
+        (!plaintext.empty() && EVP_EncryptUpdate(context.get(), result.data(), &length,
+             plaintext.data(), static_cast<int>(plaintext.size())) != 1)) {
+        throw std::runtime_error("tunnel payload encryption failed");
+    }
+    total = length;
+    if (EVP_EncryptFinal_ex(context.get(), result.data() + total, &length) != 1) {
+        throw std::runtime_error("tunnel payload encryption finalization failed");
+    }
+    total += length;
+    result.resize(static_cast<std::size_t>(total) + 16);
+    if (EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_GET_TAG, 16, result.data() + total) != 1) {
+        throw std::runtime_error("tunnel payload authentication tag failed");
+    }
+    return result;
+}
+
+Bytes chacha_decrypt(std::span<const std::uint8_t> key,
+                     std::span<const std::uint8_t> nonce,
+                     std::span<const std::uint8_t> aad,
+                     std::span<const std::uint8_t> ciphertext) {
+    if (ciphertext.size() < 16) throw ProtocolError("tunnel ciphertext is too short");
+    EVP_CIPHER_CTX* raw = EVP_CIPHER_CTX_new();
+    if (!raw) throw std::runtime_error("tunnel decryption context allocation failed");
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> context(raw, EVP_CIPHER_CTX_free);
+    const auto body_size = ciphertext.size() - 16;
+    Bytes result(body_size + 16);
+    int length = 0;
+    int total = 0;
+    if (EVP_DecryptInit_ex(context.get(), EVP_chacha20_poly1305(), nullptr, nullptr, nullptr) != 1 ||
+        EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_IVLEN, static_cast<int>(nonce.size()), nullptr) != 1 ||
+        EVP_DecryptInit_ex(context.get(), nullptr, nullptr, key.data(), nonce.data()) != 1 ||
+        EVP_DecryptUpdate(context.get(), nullptr, &length, aad.data(), static_cast<int>(aad.size())) != 1 ||
+        (body_size && EVP_DecryptUpdate(context.get(), result.data(), &length,
+             ciphertext.data(), static_cast<int>(body_size)) != 1)) {
+        throw ProtocolError("tunnel payload decryption failed");
+    }
+    total = length;
+    auto* tag = const_cast<std::uint8_t*>(ciphertext.data() + body_size);
+    if (EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_TAG, 16, tag) != 1 ||
+        EVP_DecryptFinal_ex(context.get(), result.data() + total, &length) != 1) {
+        throw ProtocolError("tunnel payload authentication failed");
+    }
+    total += length;
+    result.resize(static_cast<std::size_t>(total));
+    return result;
+}
+} // namespace
+
+Bytes seal_tunnel_payload(std::span<const std::uint8_t> recipient_public_key,
+                          std::span<const std::uint8_t> context,
+                          std::span<const std::uint8_t> plaintext) {
+    if (recipient_public_key.size() != 32) throw ProtocolError("invalid destination encryption key");
+    auto ephemeral = generate_x25519();
+    const auto ephemeral_public = raw_public_key(ephemeral.get());
+    const auto shared = x25519(ephemeral.get(), recipient_public_key);
+    const auto transcript = tunnel_e2e_context(ephemeral_public, recipient_public_key, context);
+    const auto material = derive_keys(shared, transcript);
+    std::array<std::uint8_t, 12> nonce{};
+    if (RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) != 1) {
+        throw std::runtime_error("tunnel nonce generation failed");
+    }
+    const auto ciphertext = chacha_encrypt(std::span(material).first<32>(), nonce, transcript, plaintext);
+    Bytes result;
+    result.reserve(ephemeral_public.size() + nonce.size() + ciphertext.size());
+    append(result, ephemeral_public);
+    append(result, nonce);
+    append(result, ciphertext);
+    return result;
+}
+
+Bytes open_tunnel_payload(EVP_PKEY* recipient_private_key,
+                          std::span<const std::uint8_t> recipient_public_key,
+                          std::span<const std::uint8_t> context,
+                          std::span<const std::uint8_t> sealed_payload) {
+    constexpr std::size_t header_size = 44;
+    if (!recipient_private_key || recipient_public_key.size() != 32 || sealed_payload.size() < header_size + 16) {
+        throw ProtocolError("invalid sealed tunnel payload");
+    }
+    const auto ephemeral_public = sealed_payload.first(32);
+    const auto nonce = sealed_payload.subspan(32, 12);
+    const auto shared = x25519(recipient_private_key, ephemeral_public);
+    const auto transcript = tunnel_e2e_context(ephemeral_public, recipient_public_key, context);
+    const auto material = derive_keys(shared, transcript);
+    return chacha_decrypt(std::span(material).first<32>(), nonce, transcript, sealed_payload.subspan(header_size));
+}
+
 } // namespace overlay

@@ -308,6 +308,14 @@ void serve_client(tcp::socket socket, const Config& config,
                 Frame result{Kind::tunnel_ack, frame->id,
                              encode_tunnel_ack(message.tunnel_id, message.message_id), response_flag};
                 if (at_destination) {
+                    if (route.destination_box_public_key != state->identity.box_public_key()) {
+                        throw ProtocolError("tunnel destination encryption key mismatch");
+                    }
+                    Bytes application_context(message.tunnel_id.begin(), message.tunnel_id.end());
+                    application_context.insert(application_context.end(), message.message_id.begin(),
+                                               message.message_id.end());
+                    const auto plaintext = open_tunnel_payload(state->identity.box_private_key(),
+                        route.destination_box_public_key, application_context, message.payload);
                     bool first_delivery = false;
                     {
                         std::lock_guard lock(state->delivered_mutex);
@@ -325,7 +333,9 @@ void serve_client(tcp::socket socket, const Config& config,
                         std::copy(message.message_id.begin(), message.message_id.end(), message_uuid.begin());
                         std::osyncstream(std::cout) << "application_message id="
                             << boost::uuids::to_string(message_uuid) << " bytes="
-                            << message.payload.size() << '\n' << std::flush;
+                            << plaintext.size() << " text="
+                            << nlohmann::json(std::string(plaintext.begin(), plaintext.end())).dump()
+                            << '\n' << std::flush;
                     }
                 } else {
                     const Contact& next = position + 1 < route.relays.size()
@@ -648,7 +658,13 @@ void build_tunnel(const Config& config, const char* route_path) {
         if (!relay.is_string()) throw std::runtime_error("relay entries must be config file paths");
         route.relays.push_back(contact_from_config(relay.get<std::string>().c_str()));
     }
-    route.destination = contact_from_config(json["destination"].get<std::string>().c_str());
+    const auto destination_path = json["destination"].get<std::string>();
+    route.destination = contact_from_config(destination_path.c_str());
+    const auto destination_config = load_config(destination_path.c_str());
+    const auto destination_identity = Identity::load_or_create(destination_config.state_dir);
+    route.destination_box_public_key = destination_identity.box_public_key();
+    route.destination_box_signature = destination_identity.sign(
+        tunnel_key_binding_message(route.destination_box_public_key));
     route.max_hops = static_cast<std::uint8_t>(route.relays.size());
     route.expires_at = current_seconds() + ttl;
     validate_tunnel_route(route, current_seconds(), 3);
@@ -689,7 +705,13 @@ void send_tunnel_message(const Config& config, const char* route_path,
         if (!relay.is_string()) throw std::runtime_error("relay entries must be config file paths");
         route.relays.push_back(contact_from_config(relay.get<std::string>().c_str()));
     }
-    route.destination = contact_from_config(json["destination"].get<std::string>().c_str());
+    const auto destination_path = json["destination"].get<std::string>();
+    route.destination = contact_from_config(destination_path.c_str());
+    const auto destination_config = load_config(destination_path.c_str());
+    const auto destination_identity = Identity::load_or_create(destination_config.state_dir);
+    route.destination_box_public_key = destination_identity.box_public_key();
+    route.destination_box_signature = destination_identity.sign(
+        tunnel_key_binding_message(route.destination_box_public_key));
     route.max_hops = static_cast<std::uint8_t>(route.relays.size());
     const auto ttl = json["ttl_seconds"].get<std::uint32_t>();
     if (ttl == 0 || ttl > 3600) throw std::runtime_error("TTL must be up to one hour");
@@ -701,7 +723,10 @@ void send_tunnel_message(const Config& config, const char* route_path,
     message.tunnel_id = route.id;
     const auto uuid = boost::uuids::random_generator{}();
     std::copy(uuid.begin(), uuid.end(), message.message_id.begin());
-    message.payload.assign(message_text.begin(), message_text.end());
+    Bytes application_context(message.tunnel_id.begin(), message.tunnel_id.end());
+    application_context.insert(application_context.end(), message.message_id.begin(), message.message_id.end());
+    message.payload = seal_tunnel_payload(route.destination_box_public_key, application_context,
+        std::span(reinterpret_cast<const std::uint8_t*>(message_text.data()), message_text.size()));
     Frame request{Kind::tunnel_data, message.message_id, encode_tunnel_data(message)};
     const auto result = tunnel_rpc(config, route.relays.front(), std::move(request), route.relays.front().id);
     if (result.kind != Kind::tunnel_ack) throw ProtocolError("destination did not acknowledge the message");

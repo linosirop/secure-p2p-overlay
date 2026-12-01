@@ -17,6 +17,8 @@ struct TunnelRoute {
     Contact initiator;
     std::vector<Contact> relays;
     Contact destination;
+    PublicKey destination_box_public_key;
+    Signature destination_box_signature;
     std::uint8_t max_hops = 0;
     std::uint64_t expires_at = 0;
 };

@@ -1,6 +1,7 @@
 #include "tunnel.hpp"
 
 #include "identity.hpp"
+#include "security.hpp"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -54,6 +55,8 @@ Bytes encode_tunnel_build(const TunnelBuildRequest& request) {
     for (const auto& relay : route.relays) relays.push_back(contact_json(relay));
     const auto value = Json{{"tunnel_id", route.id}, {"initiator", contact_json(route.initiator)},
         {"relays", std::move(relays)}, {"destination", contact_json(route.destination)},
+        {"destination_box_key", route.destination_box_public_key},
+        {"destination_box_signature", route.destination_box_signature},
         {"max_hops", route.max_hops}, {"expires_at", route.expires_at},
         {"position", request.position}};
     const auto text = value.dump();
@@ -65,12 +68,14 @@ TunnelBuildRequest decode_tunnel_build(const Bytes& payload) {
     Json value;
     try { value = Json::parse(payload.begin(), payload.end()); }
     catch (const std::exception&) { throw ProtocolError("invalid tunnel build JSON"); }
-    if (!value.is_object() || value.size() != 7 || !value.contains("tunnel_id") ||
+    if (!value.is_object() || value.size() != 9 || !value.contains("tunnel_id") ||
         !value.contains("initiator") || !value.contains("relays") ||
         !value.contains("destination") || !value.contains("max_hops") ||
+        !value.contains("destination_box_key") || !value.contains("destination_box_signature") ||
         !value.contains("expires_at") || !value.contains("position") ||
         !value["tunnel_id"].is_array() || value["tunnel_id"].size() != 16 ||
         !value["relays"].is_array() || value["relays"].size() > 16 ||
+        !value["destination_box_key"].is_array() || !value["destination_box_signature"].is_array() ||
         !value["max_hops"].is_number_unsigned() || !value["expires_at"].is_number_unsigned() ||
         !value["position"].is_number_unsigned()) throw ProtocolError("invalid tunnel build fields");
     try {
@@ -79,6 +84,14 @@ TunnelBuildRequest decode_tunnel_build(const Bytes& payload) {
         request.route.initiator = contact_from_json(value["initiator"]);
         for (const auto& relay : value["relays"]) request.route.relays.push_back(contact_from_json(relay));
         request.route.destination = contact_from_json(value["destination"]);
+        request.route.destination_box_public_key = value["destination_box_key"].get<PublicKey>();
+        request.route.destination_box_signature = value["destination_box_signature"].get<Signature>();
+        if (request.route.destination_box_public_key.size() != 32 ||
+            !Identity::verify_signature(request.route.destination.public_key,
+                tunnel_key_binding_message(request.route.destination_box_public_key),
+                request.route.destination_box_signature)) {
+            throw ProtocolError("destination encryption key is not signed by its identity");
+        }
         const auto hops = value["max_hops"].get<std::uint32_t>();
         const auto position = value["position"].get<std::uint32_t>();
         if (hops > 255 || position > 16) throw ProtocolError("tunnel build integer out of range");
@@ -157,6 +170,16 @@ void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
     }
     if (route.expires_at <= now || route.expires_at - now > 3600) {
         throw std::invalid_argument("tunnel TTL must be positive and no longer than one hour");
+    }
+    if (route.destination_box_public_key.empty() != route.destination_box_signature.empty()) {
+        throw std::invalid_argument("destination encryption key binding is incomplete");
+    }
+    if (!route.destination_box_public_key.empty() &&
+        (route.destination_box_public_key.size() != 32 ||
+         !Identity::verify_signature(route.destination.public_key,
+             tunnel_key_binding_message(route.destination_box_public_key),
+             route.destination_box_signature))) {
+        throw std::invalid_argument("destination encryption key binding is invalid");
     }
     std::set<NodeId> visited{route.initiator.id};
     for (const auto& relay : route.relays) {
