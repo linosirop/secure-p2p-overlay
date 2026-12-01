@@ -225,8 +225,6 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
                   << contact.host << ':' << contact.port << '\n';
     }
 }
-}
-
 void ping(const Config& config, unsigned short peer_port, const std::string& text) {
     const auto uuid = boost::uuids::random_generator{}();
     Frame request{Kind::ping, {}, encode_text(text)};
