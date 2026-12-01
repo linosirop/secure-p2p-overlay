@@ -59,6 +59,12 @@ PY
 output=$("$node" "$run_dir/a.json" build-tunnel "$run_dir/route.json")
 printf '%s\n' "$output" | tee "$run_dir/build.log"
 grep -Eq 'tunnel_id=[0-9a-f-]{36} state=active relays=3' "$run_dir/build.log"
+ tunnel_id=$(sed -nE 's/^tunnel_id=([0-9a-f-]{36}).*/\1/p' "$run_dir/build.log")
+message_output=$("$node" "$run_dir/a.json" tunnel-send "$run_dir/route.json" "$tunnel_id" "hello through relays")
+printf '%s\n' "$message_output" | tee "$run_dir/message.log"
+grep -Eq 'app_ack message_id=[0-9a-f-]{36} delivered=true bytes=20' "$run_dir/message.log"
 for name in b c d e; do grep -q 'received TUNNEL_BUILD' "$run_dir/$name.log"; done
-echo "Tunnel build demo passed: initiator, three relays, and destination"
+for name in b c d; do grep -q 'received TUNNEL_DATA' "$run_dir/$name.log"; done
+grep -q 'application_message id=' "$run_dir/e.log"
+echo "Tunnel demo passed: build, data through three relays, destination ACK"
 echo "Logs: $run_dir"
