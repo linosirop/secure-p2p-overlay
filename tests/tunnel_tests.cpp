@@ -61,6 +61,22 @@ int main() {
             decoded.route.relays != wire_route.relays || decoded.route.destination != wire_route.destination) {
             throw std::runtime_error("tunnel build codec did not round-trip");
         }
+        TunnelData message;
+        message.tunnel_id = wire_route.id;
+        message.message_id.back() = 11;
+        message.payload = Bytes{'h', 'e', 'l', 'l', 'o'};
+        const auto decoded_message = decode_tunnel_data(encode_tunnel_data(message));
+        if (decoded_message.tunnel_id != message.tunnel_id ||
+            decoded_message.message_id != message.message_id || decoded_message.payload != message.payload) {
+            throw std::runtime_error("tunnel data codec did not round-trip");
+        }
+        const auto ack = decode_tunnel_ack(encode_tunnel_ack(message.tunnel_id, message.message_id));
+        if (ack.first != message.tunnel_id || ack.second != message.message_id) {
+            throw std::runtime_error("tunnel acknowledgement codec did not round-trip");
+        }
+        auto truncated = encode_tunnel_data(message);
+        truncated.pop_back();
+        rejected([&] { decode_tunnel_data(truncated); });
         std::filesystem::remove_all(temporary);
 
         auto first = route(1);
