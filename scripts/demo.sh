@@ -24,6 +24,8 @@ if [[ -z "$peer_port" ]]; then
     exit 1
 fi
 "$node" configs/node-b.json ping "$peer_port" 'Проверка TCP' 2>&1 | tee "$run_dir/node-b.log"
+target_id=$("$node" configs/node-b.json id)
+"$node" configs/node-b.json find-node "$peer_port" "$target_id" 2>&1 | tee -a "$run_dir/node-b.log"
 if [[ -n "$checks" ]]; then
     "$checks" "$peer_port"
 fi
