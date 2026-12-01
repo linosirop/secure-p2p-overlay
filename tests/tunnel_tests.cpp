@@ -80,7 +80,7 @@ int main() {
         if (lifecycle.state() != TunnelState::active) throw std::runtime_error("did not activate");
         lifecycle.relay_failed();
         if (lifecycle.state() != TunnelState::degraded) throw std::runtime_error("did not degrade");
-        lifecycle.rebuild_started(route(5, {contact(5), contact(6), contact(7)}));
+        lifecycle.rebuild_started(route(5, {contact(6), contact(7), contact(8)}));
         lifecycle.relay_acknowledged();
         lifecycle.relay_acknowledged();
         lifecycle.relay_acknowledged();
