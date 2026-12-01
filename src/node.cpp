@@ -1,5 +1,6 @@
 #include "transport.hpp"
 #include "dht_rpc.hpp"
+#include "security.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -110,18 +111,29 @@ void serve_client(tcp::socket socket, const Config& config,
                   const std::shared_ptr<NodeState>& state) {
     try {
         socket.non_blocking(true);
+        auto session = server_handshake(socket, state->identity, config.version,
+                                        config.limit, config.timeout);
+        const auto send_protected = [&](Frame response) {
+            auto protected_response = protect_frame(std::move(response), session);
+            send(socket, protected_response, config.version, config.limit, config.timeout);
+            log_frame("sent", protected_response);
+        };
         while (auto frame = receive(socket, config.version, config.limit, config.timeout)) {
+            *frame = unprotect_frame(std::move(*frame), session);
             log_frame("received", *frame);
             if (frame->flags != 0) throw ProtocolError("request flags must be zero");
             if (frame->kind == Kind::ping) {
                 decode_text(frame->payload);
                 frame->kind = Kind::pong;
                 frame->flags = response_flag;
-                send(socket, *frame, config.version, config.limit, config.timeout);
-                log_frame("sent", *frame);
+                send_protected(std::move(*frame));
             } else if (frame->kind == Kind::find_node_request) {
                 const auto request = decode_find_node_request(frame->payload);
                 if (!request.requester) throw ProtocolError("FIND_NODE requester is required");
+                if (request.requester->id != session.peer_id ||
+                    request.requester->public_key != session.peer_public_key) {
+                    throw ProtocolError("FIND_NODE contact does not match authenticated peer");
+                }
                 boost::system::error_code endpoint_error;
                 const auto remote = socket.remote_endpoint(endpoint_error);
                 if (endpoint_error || request.requester->host != remote.address().to_string()) {
@@ -143,18 +155,20 @@ void serve_client(tcp::socket socket, const Config& config,
                 frame->kind = Kind::find_node_response;
                 frame->flags = response_flag;
                 frame->payload = encode_find_node_response(closest);
-                send(socket, *frame, config.version, config.limit, config.timeout);
-                log_frame("sent", *frame);
+                send_protected(std::move(*frame));
             } else if (frame->kind == Kind::store_request) {
                 const auto record = decode_store_request(frame->payload);
                 const auto result = state->records.store(record, current_seconds());
                 frame->kind = Kind::store_response;
                 frame->flags = response_flag;
                 frame->payload = encode_store_response(result);
-                send(socket, *frame, config.version, config.limit, config.timeout);
-                log_frame("sent", *frame);
+                send_protected(std::move(*frame));
             } else if (frame->kind == Kind::find_value_request) {
                 const auto request = decode_find_value_request(frame->payload);
+                if (request.requester.id != session.peer_id ||
+                    request.requester.public_key != session.peer_public_key) {
+                    throw ProtocolError("FIND_VALUE contact does not match authenticated peer");
+                }
                 boost::system::error_code endpoint_error;
                 const auto remote = socket.remote_endpoint(endpoint_error);
                 if (endpoint_error || request.requester.host != remote.address().to_string()) {
@@ -183,8 +197,7 @@ void serve_client(tcp::socket socket, const Config& config,
                 frame->kind = Kind::find_value_response;
                 frame->flags = response_flag;
                 frame->payload = encode_find_value_response(response);
-                send(socket, *frame, config.version, config.limit, config.timeout);
-                log_frame("sent", *frame);
+                send_protected(std::move(*frame));
             } else {
                 throw ProtocolError("unsupported request type");
             }
@@ -221,7 +234,8 @@ void serve(const Config& config) {
 
 std::vector<Contact> find_node_rpc(const Config& config, const Contact& requester,
                                    const boost::asio::ip::tcp::endpoint& endpoint,
-                                   const NodeId& target) {
+                                   const NodeId& target,
+                                   std::optional<NodeId> expected_peer = std::nullopt) {
     const auto uuid = boost::uuids::random_generator{}();
     RequestId id{};
     std::copy(uuid.begin(), uuid.end(), id.begin());
@@ -230,8 +244,13 @@ std::vector<Contact> find_node_rpc(const Config& config, const Contact& requeste
     boost::asio::io_context context;
     tcp::socket socket(context);
     connect(socket, endpoint, config.timeout);
-    send(socket, request, config.version, config.limit, config.timeout);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    auto session = client_handshake(socket, identity, config.version, config.limit,
+                                    config.timeout, expected_peer);
+    send(socket, protect_frame(request, session),
+         config.version, config.limit, config.timeout);
     auto response = receive(socket, config.version, config.limit, config.timeout);
+    if (response) *response = unprotect_frame(std::move(*response), session);
     if (!response || response->kind != Kind::find_node_response ||
         response->flags != response_flag || response->id != request.id) {
         throw ProtocolError("invalid FIND_NODE response");
@@ -242,7 +261,7 @@ std::vector<Contact> find_node_rpc(const Config& config, const Contact& requeste
 
 RecordStore::StoreStatus store_rpc(const Config& config,
                                    const boost::asio::ip::tcp::endpoint& endpoint,
-                                   const NodeRecord& record) {
+                                   const NodeRecord& record, const NodeId& expected_peer) {
     const auto uuid = boost::uuids::random_generator{}();
     RequestId id{};
     std::copy(uuid.begin(), uuid.end(), id.begin());
@@ -250,8 +269,13 @@ RecordStore::StoreStatus store_rpc(const Config& config,
     boost::asio::io_context context;
     tcp::socket socket(context);
     connect(socket, endpoint, config.timeout);
-    send(socket, request, config.version, config.limit, config.timeout);
-    const auto response = receive(socket, config.version, config.limit, config.timeout);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    auto session = client_handshake(socket, identity, config.version, config.limit,
+                                    config.timeout, expected_peer);
+    send(socket, protect_frame(std::move(request), session),
+         config.version, config.limit, config.timeout);
+    auto response = receive(socket, config.version, config.limit, config.timeout);
+    if (response) *response = unprotect_frame(std::move(*response), session);
     if (!response || response->kind != Kind::store_response ||
         response->flags != response_flag || response->id != request.id) {
         throw ProtocolError("invalid STORE response");
@@ -262,7 +286,7 @@ RecordStore::StoreStatus store_rpc(const Config& config,
 
 FindValueResponse find_value_rpc(const Config& config, const Contact& requester,
                                  const boost::asio::ip::tcp::endpoint& endpoint,
-                                 const NodeId& key) {
+                                 const NodeId& key, std::optional<NodeId> expected_peer = std::nullopt) {
     const auto uuid = boost::uuids::random_generator{}();
     RequestId id{};
     std::copy(uuid.begin(), uuid.end(), id.begin());
@@ -270,8 +294,13 @@ FindValueResponse find_value_rpc(const Config& config, const Contact& requester,
     boost::asio::io_context context;
     tcp::socket socket(context);
     connect(socket, endpoint, config.timeout);
-    send(socket, request, config.version, config.limit, config.timeout);
-    const auto response = receive(socket, config.version, config.limit, config.timeout);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    auto session = client_handshake(socket, identity, config.version, config.limit,
+                                    config.timeout, expected_peer);
+    send(socket, protect_frame(std::move(request), session),
+         config.version, config.limit, config.timeout);
+    auto response = receive(socket, config.version, config.limit, config.timeout);
+    if (response) *response = unprotect_frame(std::move(*response), session);
     if (!response || response->kind != Kind::find_value_response ||
         response->flags != response_flag || response->id != request.id) {
         throw ProtocolError("invalid FIND_VALUE response");
@@ -291,8 +320,9 @@ std::vector<Contact> discover_for_key(const Config& config, const Contact& self,
                                       unsigned short bootstrap_port, const NodeId& key) {
     RoutingTable candidates(self.id, config.bucket_size);
     std::set<NodeId> queried;
-    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint) {
-        for (const auto& contact : find_node_rpc(config, self, endpoint, key)) candidates.insert(contact);
+    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint,
+                           std::optional<NodeId> expected_peer = std::nullopt) {
+        for (const auto& contact : find_node_rpc(config, self, endpoint, key, expected_peer)) candidates.insert(contact);
     };
     learn({config.host, bootstrap_port});
     for (std::size_t round = 0; round < 64; ++round) {
@@ -305,7 +335,7 @@ std::vector<Contact> discover_for_key(const Config& config, const Contact& self,
         for (const auto& contact : batch) {
             queried.insert(contact.id);
             try {
-                learn({boost::asio::ip::make_address(contact.host), contact.port});
+                learn({boost::asio::ip::make_address(contact.host), contact.port}, contact.id);
             } catch (const std::exception&) {
                 candidates.remove(contact.id);
             }
@@ -327,7 +357,7 @@ void publish_record(const Config& config, unsigned short bootstrap_port,
         const auto& contact = contacts[index];
         try {
             const auto status = store_rpc(config,
-                {boost::asio::ip::make_address(contact.host), contact.port}, record);
+                {boost::asio::ip::make_address(contact.host), contact.port}, record, contact.id);
             if (status == RecordStore::StoreStatus::stored ||
                 status == RecordStore::StoreStatus::refreshed) ++acknowledgements;
         } catch (const std::exception& error) {
@@ -348,9 +378,10 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
     RoutingTable candidates(identity.node_id(), config.bucket_size);
     std::set<NodeId> queried;
     std::size_t rpc_count = 0;
-    const auto ask = [&](const boost::asio::ip::tcp::endpoint& endpoint)
+    const auto ask = [&](const boost::asio::ip::tcp::endpoint& endpoint,
+                         std::optional<NodeId> expected_peer = std::nullopt)
         -> std::optional<NodeRecord> {
-        auto response = find_value_rpc(config, self, endpoint, key);
+        auto response = find_value_rpc(config, self, endpoint, key, expected_peer);
         ++rpc_count;
         for (const auto& contact : response.contacts) candidates.insert(contact);
         return response.record;
@@ -370,7 +401,8 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
         for (const auto& contact : batch) {
             queried.insert(contact.id);
             try {
-                if (auto record = ask({boost::asio::ip::make_address(contact.host), contact.port})) {
+                if (auto record = ask({boost::asio::ip::make_address(contact.host), contact.port},
+                                      contact.id)) {
                     std::cout << "record_key=" << node_id_hex(record->key()) << " owner="
                               << node_id_hex(record->node_id) << " sequence="
                               << record->sequence_number << '\n';
@@ -391,8 +423,9 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
     RoutingTable candidates(identity.node_id(), config.bucket_size);
     std::set<NodeId> queried;
     std::size_t rpc_count = 0;
-    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint) {
-        const auto contacts = find_node_rpc(config, self, endpoint, target);
+    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint,
+                           std::optional<NodeId> expected_peer = std::nullopt) {
+        const auto contacts = find_node_rpc(config, self, endpoint, target, expected_peer);
         ++rpc_count;
         for (const auto& contact : contacts) candidates.insert(contact);
     };
@@ -408,7 +441,7 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
         for (const auto& contact : batch) {
             queried.insert(contact.id);
             try {
-                learn({boost::asio::ip::make_address(contact.host), contact.port});
+                learn({boost::asio::ip::make_address(contact.host), contact.port}, contact.id);
             } catch (const std::exception& error) {
                 candidates.remove(contact.id);
                 std::osyncstream(std::cerr) << "FIND_NODE peer failed: " << error.what() << '\n';
@@ -430,9 +463,13 @@ void ping(const Config& config, unsigned short peer_port, const std::string& tex
     boost::asio::io_context context;
     tcp::socket socket(context);
     connect(socket, {config.host, peer_port}, config.timeout);
-    send(socket, request, config.version, config.limit, config.timeout);
+    const auto identity = Identity::load_or_create(config.state_dir);
+    auto session = client_handshake(socket, identity, config.version, config.limit, config.timeout);
+    send(socket, protect_frame(request, session),
+         config.version, config.limit, config.timeout);
     log_frame("sent", request);
-    const auto reply = receive(socket, config.version, config.limit, config.timeout);
+    auto reply = receive(socket, config.version, config.limit, config.timeout);
+    if (reply) *reply = unprotect_frame(std::move(*reply), session);
     verify_reply(request, reply);
     log_frame("received", *reply);
     std::cout << "text=" << nlohmann::json(decode_text(reply->payload)).dump() << '\n';

@@ -26,7 +26,8 @@ enum class Kind : std::uint8_t {
     find_value_request = 7, find_value_response = 8,
     tunnel_build = 9, tunnel_build_ok = 10, tunnel_build_fail = 11,
     tunnel_data = 12, tunnel_ack = 13, tunnel_close = 14,
-    app_message = 15, app_ack = 16, error = 255
+    app_message = 15, app_ack = 16,
+    handshake_init = 17, handshake_response = 18, error = 255
 };
 
 class ProtocolError : public std::runtime_error {
