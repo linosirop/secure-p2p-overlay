@@ -47,8 +47,8 @@ int main() {
               "unresponsive LRU contact was not replaced");
         check(dead.probed && dead.probed->id == second.id, "replacement probed wrong contact");
         check(table.size() == 2, "replacement changed table size");
-        check(table.remove(third.id), "known contact could not be removed");
-        check(!table.remove(third.id), "unknown contact was removed twice");
+        check(table.remove(fourth.id), "replacement contact could not be removed");
+        check(!table.remove(fourth.id), "unknown contact was removed twice");
 
         RoutingTable ordering(local, 4);
         ordering.insert(contact(0x80, "far"));
