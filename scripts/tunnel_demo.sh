@@ -65,6 +65,12 @@ printf '%s\n' "$message_output" | tee "$run_dir/message.log"
 grep -Eq 'app_ack message_id=[0-9a-f-]{36} delivered=true bytes=20' "$run_dir/message.log"
 for name in b c d e; do grep -q 'received TUNNEL_BUILD' "$run_dir/$name.log"; done
 for name in b c d; do grep -q 'received TUNNEL_DATA' "$run_dir/$name.log"; done
-grep -q 'application_message id=' "$run_dir/e.log"
-echo "Tunnel demo passed: build, data through three relays, destination ACK"
+grep -q 'application_message id=.*text="hello through relays"' "$run_dir/e.log"
+for name in b c d; do
+    if grep -q 'hello through relays' "$run_dir/$name.log"; then
+        echo "relay $name saw end-to-end plaintext" >&2
+        exit 1
+    fi
+done
+echo "Tunnel demo passed: build, end-to-end encrypted data, three relays, destination ACK"
 echo "Logs: $run_dir"
