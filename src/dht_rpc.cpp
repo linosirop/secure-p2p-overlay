@@ -107,4 +107,83 @@ std::vector<Contact> decode_find_node_response(const Bytes& payload,
     return result;
 }
 
+Bytes encode_store_request(const NodeRecord& record) {
+    return encode_node_record(record);
+}
+
+NodeRecord decode_store_request(const Bytes& payload) {
+    return decode_node_record(payload);
+}
+
+Bytes encode_store_response(RecordStore::StoreStatus status) {
+    const char* text = "invalid";
+    if (status == RecordStore::StoreStatus::stored) text = "stored";
+    else if (status == RecordStore::StoreStatus::refreshed) text = "refreshed";
+    else if (status == RecordStore::StoreStatus::stale_version) text = "stale_version";
+    return dump(Json{{"status", text}});
+}
+
+RecordStore::StoreStatus decode_store_response(const Bytes& payload) {
+    const auto value = parse(payload);
+    if (!value.is_object() || value.size() != 1 || !value.contains("status") ||
+        !value["status"].is_string()) throw ProtocolError("invalid STORE response");
+    const auto status = value["status"].get<std::string>();
+    if (status == "stored") return RecordStore::StoreStatus::stored;
+    if (status == "refreshed") return RecordStore::StoreStatus::refreshed;
+    if (status == "stale_version") return RecordStore::StoreStatus::stale_version;
+    if (status == "invalid") return RecordStore::StoreStatus::invalid_record;
+    throw ProtocolError("unknown STORE status");
+}
+
+Bytes encode_find_value_request(const FindValueRequest& request) {
+    return dump(Json{{"key", node_id_hex(request.key)}, {"requester", to_json(request.requester)}});
+}
+
+FindValueRequest decode_find_value_request(const Bytes& payload) {
+    const auto value = parse(payload);
+    if (!value.is_object() || value.size() != 2 || !value.contains("key") ||
+        !value["key"].is_string() || !value.contains("requester")) {
+        throw ProtocolError("invalid FIND_VALUE request");
+    }
+    try {
+        return {node_id_from_hex(value["key"].get<std::string>()),
+                contact_from_json(value["requester"])};
+    } catch (const std::exception&) {
+        throw ProtocolError("invalid FIND_VALUE key or requester");
+    }
+}
+
+Bytes encode_find_value_response(const FindValueResponse& response) {
+    if (response.record && !response.contacts.empty()) {
+        throw ProtocolError("FIND_VALUE response cannot contain both a record and contacts");
+    }
+    if (response.record) {
+        const auto bytes = encode_node_record(*response.record);
+        const std::string text(bytes.begin(), bytes.end());
+        return dump(Json{{"record", Json::parse(text)}});
+    }
+    if (response.contacts.size() > 4) throw ProtocolError("FIND_VALUE response exceeds k limit");
+    Json contacts = Json::array();
+    for (const auto& contact : response.contacts) contacts.push_back(to_json(contact));
+    return dump(Json{{"contacts", std::move(contacts)}});
+}
+
+FindValueResponse decode_find_value_response(const Bytes& payload, std::size_t maximum_contacts) {
+    const auto value = parse(payload);
+    if (!value.is_object() || value.size() != 1) throw ProtocolError("invalid FIND_VALUE response");
+    if (value.contains("record")) {
+        const auto text = value["record"].dump();
+        const Bytes raw(text.begin(), text.end());
+        return {decode_node_record(raw), {}};
+    }
+    if (!value.contains("contacts") || !value["contacts"].is_array() ||
+        value["contacts"].size() > maximum_contacts || value["contacts"].size() > 4) {
+        throw ProtocolError("invalid FIND_VALUE contacts");
+    }
+    FindValueResponse response;
+    response.contacts.reserve(value["contacts"].size());
+    for (const auto& item : value["contacts"]) response.contacts.push_back(contact_from_json(item));
+    return response;
+}
+
 } // namespace overlay
