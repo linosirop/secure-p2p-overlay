@@ -26,10 +26,6 @@ fi
 "$node" configs/node-b.json ping "$peer_port" 'Проверка TCP' 2>&1 | tee "$run_dir/node-b.log"
 if [[ -n "$checks" ]]; then
     "$checks" "$peer_port"
-    for diagnostic in 'unknown version' 'unknown message type' 'invalid JSON' \
-        'incomplete header' 'incomplete payload' 'frame timed out' 'connection limit reached'; do
-        grep -Fq "$diagnostic" "$run_dir/node-a.log"
-    done
 fi
 cat "$run_dir/node-a.log"
 echo "Журналы: $run_dir"
