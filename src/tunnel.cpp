@@ -1,15 +1,102 @@
 #include "tunnel.hpp"
 
+#include "identity.hpp"
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <set>
 #include <stdexcept>
 
 namespace overlay {
+namespace {
+using Json = nlohmann::json;
+
+Json contact_json(const Contact& contact) {
+    if (contact.host.empty() || contact.host.size() > 255 || contact.port == 0 ||
+        Identity::id_from_public_key(contact.public_key) != contact.id) {
+        throw ProtocolError("invalid tunnel contact");
+    }
+    return Json{{"id", node_id_hex(contact.id)}, {"key", contact.public_key},
+                {"host", contact.host}, {"port", contact.port}};
+}
+
+Contact contact_from_json(const Json& value) {
+    if (!value.is_object() || value.size() != 4 || !value.contains("id") ||
+        !value.contains("key") || !value.contains("host") || !value.contains("port") ||
+        !value["id"].is_string() || !value["key"].is_array() ||
+        !value["host"].is_string() || !value["port"].is_number_unsigned()) {
+        throw ProtocolError("invalid tunnel contact encoding");
+    }
+    try {
+        Contact contact;
+        contact.id = node_id_from_hex(value["id"].get<std::string>());
+        contact.public_key = value["key"].get<PublicKey>();
+        contact.host = value["host"].get<std::string>();
+        const auto port = value["port"].get<std::uint32_t>();
+        if (contact.host.empty() || contact.host.size() > 255 || port == 0 || port > 65535 ||
+            Identity::id_from_public_key(contact.public_key) != contact.id) {
+            throw ProtocolError("tunnel contact identity or endpoint is invalid");
+        }
+        contact.port = static_cast<std::uint16_t>(port);
+        return contact;
+    } catch (const ProtocolError&) {
+        throw;
+    } catch (const std::exception&) {
+        throw ProtocolError("invalid tunnel contact encoding");
+    }
+}
+}
+
+Bytes encode_tunnel_build(const TunnelBuildRequest& request) {
+    const auto& route = request.route;
+    if (request.position > route.relays.size()) throw ProtocolError("invalid tunnel route position");
+    Json relays = Json::array();
+    for (const auto& relay : route.relays) relays.push_back(contact_json(relay));
+    const auto value = Json{{"tunnel_id", route.id}, {"initiator", contact_json(route.initiator)},
+        {"relays", std::move(relays)}, {"destination", contact_json(route.destination)},
+        {"max_hops", route.max_hops}, {"expires_at", route.expires_at},
+        {"position", request.position}};
+    const auto text = value.dump();
+    if (text.size() > max_frame_payload) throw ProtocolError("tunnel build payload too large");
+    return Bytes(text.begin(), text.end());
+}
+
+TunnelBuildRequest decode_tunnel_build(const Bytes& payload) {
+    Json value;
+    try { value = Json::parse(payload.begin(), payload.end()); }
+    catch (const std::exception&) { throw ProtocolError("invalid tunnel build JSON"); }
+    if (!value.is_object() || value.size() != 7 || !value.contains("tunnel_id") ||
+        !value.contains("initiator") || !value.contains("relays") ||
+        !value.contains("destination") || !value.contains("max_hops") ||
+        !value.contains("expires_at") || !value.contains("position") ||
+        !value["tunnel_id"].is_array() || value["tunnel_id"].size() != 16 ||
+        !value["relays"].is_array() || value["relays"].size() > 16 ||
+        !value["max_hops"].is_number_unsigned() || !value["expires_at"].is_number_unsigned() ||
+        !value["position"].is_number_unsigned()) throw ProtocolError("invalid tunnel build fields");
+    try {
+        TunnelBuildRequest request;
+        request.route.id = value["tunnel_id"].get<TunnelId>();
+        request.route.initiator = contact_from_json(value["initiator"]);
+        for (const auto& relay : value["relays"]) request.route.relays.push_back(contact_from_json(relay));
+        request.route.destination = contact_from_json(value["destination"]);
+        const auto hops = value["max_hops"].get<std::uint32_t>();
+        const auto position = value["position"].get<std::uint32_t>();
+        if (hops > 255 || position > 16) throw ProtocolError("tunnel build integer out of range");
+        request.route.max_hops = static_cast<std::uint8_t>(hops);
+        request.route.expires_at = value["expires_at"].get<std::uint64_t>();
+        request.position = position;
+        return request;
+    } catch (const ProtocolError&) {
+        throw;
+    } catch (const std::exception&) {
+        throw ProtocolError("invalid tunnel build value");
+    }
+}
 
 void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
                            std::size_t minimum_relays, std::size_t maximum_relays) {
     if (route.id == TunnelId{}) throw std::invalid_argument("tunnel_id must be non-zero");
-    if (route.initiator == route.destination) throw std::invalid_argument("tunnel endpoints must differ");
+    if (route.initiator.id == route.destination.id) throw std::invalid_argument("tunnel endpoints must differ");
     if (route.relays.size() < minimum_relays || route.relays.size() > maximum_relays) {
         throw std::invalid_argument("relay count is outside configured bounds");
     }
@@ -19,11 +106,11 @@ void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
     if (route.expires_at <= now || route.expires_at - now > 3600) {
         throw std::invalid_argument("tunnel TTL must be positive and no longer than one hour");
     }
-    std::set<NodeId> visited{route.initiator};
+    std::set<NodeId> visited{route.initiator.id};
     for (const auto& relay : route.relays) {
-        if (!visited.insert(relay).second) throw std::invalid_argument("tunnel route contains a loop");
+        if (!visited.insert(relay.id).second) throw std::invalid_argument("tunnel route contains a loop");
     }
-    if (!visited.insert(route.destination).second) throw std::invalid_argument("tunnel destination repeats a route node");
+    if (!visited.insert(route.destination.id).second) throw std::invalid_argument("tunnel destination repeats a route node");
 }
 
 TunnelLifecycle::TunnelLifecycle(TunnelRoute route) : route_(std::move(route)) {
