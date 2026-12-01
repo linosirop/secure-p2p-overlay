@@ -19,7 +19,15 @@ using Bytes = std::vector<std::uint8_t>;
 using RequestId = std::array<std::uint8_t, 16>;
 using ReadSome = std::function<std::size_t(std::span<std::uint8_t>)>;
 
-enum class Kind : std::uint8_t { ping = 1, pong = 2 };
+enum class Kind : std::uint8_t {
+    ping = 1, pong = 2,
+    find_node_request = 3, find_node_response = 4,
+    store_request = 5, store_response = 6,
+    find_value_request = 7, find_value_response = 8,
+    tunnel_build = 9, tunnel_build_ok = 10, tunnel_build_fail = 11,
+    tunnel_data = 12, tunnel_ack = 13, tunnel_close = 14,
+    app_message = 15, app_ack = 16, error = 255
+};
 
 class ProtocolError : public std::runtime_error {
 public:
