@@ -93,6 +93,58 @@ TunnelBuildRequest decode_tunnel_build(const Bytes& payload) {
     }
 }
 
+Bytes encode_tunnel_data(const TunnelData& data) {
+    constexpr std::size_t prefix_size = 36;
+    if (data.tunnel_id == TunnelId{} || data.message_id == RequestId{} ||
+        data.payload.size() > max_frame_payload - prefix_size - 4) {
+        throw ProtocolError("invalid or oversized tunnel data");
+    }
+    Bytes result;
+    result.reserve(prefix_size + 4 + data.payload.size());
+    result.insert(result.end(), data.tunnel_id.begin(), data.tunnel_id.end());
+    result.insert(result.end(), data.message_id.begin(), data.message_id.end());
+    const auto size = static_cast<std::uint32_t>(data.payload.size());
+    result.push_back(static_cast<std::uint8_t>(size >> 24));
+    result.push_back(static_cast<std::uint8_t>(size >> 16));
+    result.push_back(static_cast<std::uint8_t>(size >> 8));
+    result.push_back(static_cast<std::uint8_t>(size));
+    result.insert(result.end(), data.payload.begin(), data.payload.end());
+    return result;
+}
+
+TunnelData decode_tunnel_data(const Bytes& payload) {
+    constexpr std::size_t prefix_size = 40;
+    if (payload.size() < prefix_size) throw ProtocolError("truncated tunnel data");
+    TunnelData data;
+    std::copy_n(payload.begin(), data.tunnel_id.size(), data.tunnel_id.begin());
+    std::copy_n(payload.begin() + 16, data.message_id.size(), data.message_id.begin());
+    const auto size = (static_cast<std::uint32_t>(payload[32]) << 24) |
+                      (static_cast<std::uint32_t>(payload[33]) << 16) |
+                      (static_cast<std::uint32_t>(payload[34]) << 8) | payload[35];
+    if (data.tunnel_id == TunnelId{} || data.message_id == RequestId{} ||
+        size != payload.size() - prefix_size) throw ProtocolError("invalid tunnel data length");
+    data.payload.assign(payload.begin() + static_cast<std::ptrdiff_t>(prefix_size), payload.end());
+    return data;
+}
+
+Bytes encode_tunnel_ack(const TunnelId& tunnel_id, const RequestId& message_id) {
+    if (tunnel_id == TunnelId{} || message_id == RequestId{}) throw ProtocolError("invalid tunnel acknowledgement");
+    Bytes payload(tunnel_id.begin(), tunnel_id.end());
+    payload.insert(payload.end(), message_id.begin(), message_id.end());
+    return payload;
+}
+
+std::pair<TunnelId, RequestId> decode_tunnel_ack(const Bytes& payload) {
+    constexpr std::size_t expected_size = 32;
+    if (payload.size() != expected_size) throw ProtocolError("invalid tunnel acknowledgement length");
+    TunnelId tunnel_id{};
+    RequestId message_id{};
+    std::copy_n(payload.begin(), tunnel_id.size(), tunnel_id.begin());
+    std::copy_n(payload.begin() + 16, message_id.size(), message_id.begin());
+    if (tunnel_id == TunnelId{} || message_id == RequestId{}) throw ProtocolError("empty tunnel acknowledgement");
+    return {tunnel_id, message_id};
+}
+
 void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
                            std::size_t minimum_relays, std::size_t maximum_relays) {
     if (route.id == TunnelId{}) throw std::invalid_argument("tunnel_id must be non-zero");

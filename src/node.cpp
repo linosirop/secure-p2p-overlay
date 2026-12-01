@@ -16,6 +16,7 @@
 #include <syncstream>
 
 #include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/string_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <nlohmann/json.hpp>
 
@@ -49,6 +50,8 @@ struct NodeState {
     RecordStore records;
     std::mutex tunnels_mutex;
     std::map<TunnelId, TunnelRoute> tunnels;
+    std::mutex delivered_mutex;
+    std::map<std::pair<TunnelId, RequestId>, std::uint64_t> delivered_messages;
 };
 
 std::uint64_t current_seconds() {
@@ -111,7 +114,9 @@ void log_frame(const char* action, const Frame& frame) {
                       frame.kind == Kind::tunnel_build ? "TUNNEL_BUILD" :
                       frame.kind == Kind::tunnel_build_ok ? "TUNNEL_BUILD_OK" :
                       frame.kind == Kind::tunnel_build_fail ? "TUNNEL_BUILD_FAIL" :
-                      frame.kind == Kind::tunnel_close ? "TUNNEL_CLOSE" : "UNKNOWN";
+                      frame.kind == Kind::tunnel_close ? "TUNNEL_CLOSE" :
+                      frame.kind == Kind::tunnel_data ? "TUNNEL_DATA" :
+                      frame.kind == Kind::tunnel_ack ? "TUNNEL_ACK" : "UNKNOWN";
     std::osyncstream(std::cout) << action << ' ' << kind
                                << " id=" << id_string(frame.id) << '\n' << std::flush;
 }
@@ -272,6 +277,70 @@ void serve_client(tcp::socket socket, const Config& config,
                 frame->kind = Kind::tunnel_build_ok;
                 frame->flags = response_flag;
                 frame->payload = Bytes(request.route.id.begin(), request.route.id.end());
+                send_protected(std::move(*frame));
+            } else if (frame->kind == Kind::tunnel_data) {
+                const auto message = decode_tunnel_data(frame->payload);
+                TunnelRoute route;
+                {
+                    std::lock_guard lock(state->tunnels_mutex);
+                    const auto found = state->tunnels.find(message.tunnel_id);
+                    if (found == state->tunnels.end()) throw ProtocolError("unknown tunnel_id");
+                    route = found->second;
+                }
+                validate_tunnel_route(route, current_seconds(), 3);
+                const auto relay = std::find_if(route.relays.begin(), route.relays.end(),
+                    [&](const Contact& contact) { return contact.id == state->self.id; });
+                const bool at_destination = route.destination.id == state->self.id;
+                if (relay == route.relays.end() && !at_destination) {
+                    throw ProtocolError("node is not part of this tunnel");
+                }
+                const std::size_t position = at_destination ? route.relays.size()
+                    : static_cast<std::size_t>(std::distance(route.relays.begin(), relay));
+                const Contact& previous = position == 0 ? route.initiator : route.relays[position - 1];
+                if (session.peer_id != previous.id || session.peer_public_key != previous.public_key) {
+                    throw ProtocolError("TUNNEL_DATA previous hop identity mismatch");
+                }
+                boost::system::error_code endpoint_error;
+                const auto remote = socket.remote_endpoint(endpoint_error);
+                if (endpoint_error || previous.host != remote.address().to_string()) {
+                    throw ProtocolError("TUNNEL_DATA previous hop address mismatch");
+                }
+                Frame result{Kind::tunnel_ack, frame->id,
+                             encode_tunnel_ack(message.tunnel_id, message.message_id), response_flag};
+                if (at_destination) {
+                    bool first_delivery = false;
+                    {
+                        std::lock_guard lock(state->delivered_mutex);
+                        const auto now = current_seconds();
+                        std::erase_if(state->delivered_messages,
+                            [&](const auto& entry) { return entry.second <= now; });
+                        if (state->delivered_messages.size() >= 10'000) {
+                            throw ProtocolError("destination delivery cache is full");
+                        }
+                        first_delivery = state->delivered_messages.emplace(
+                            std::pair{message.tunnel_id, message.message_id}, route.expires_at).second;
+                    }
+                    if (first_delivery) {
+                        boost::uuids::uuid message_uuid{};
+                        std::copy(message.message_id.begin(), message.message_id.end(), message_uuid.begin());
+                        std::osyncstream(std::cout) << "application_message id="
+                            << boost::uuids::to_string(message_uuid) << " bytes="
+                            << message.payload.size() << '\n' << std::flush;
+                    }
+                } else {
+                    const Contact& next = position + 1 < route.relays.size()
+                        ? route.relays[position + 1] : route.destination;
+                    Frame forwarded{Kind::tunnel_data, frame->id, frame->payload};
+                    result = tunnel_rpc(config, next, std::move(forwarded), next.id);
+                    const auto [ack_tunnel, ack_message] = decode_tunnel_ack(result.payload);
+                    if (result.kind != Kind::tunnel_ack || ack_tunnel != message.tunnel_id ||
+                        ack_message != message.message_id) {
+                        throw ProtocolError("next hop returned a mismatched TUNNEL_ACK");
+                    }
+                }
+                frame->kind = Kind::tunnel_ack;
+                frame->flags = response_flag;
+                frame->payload = std::move(result.payload);
                 send_protected(std::move(*frame));
             } else {
                 throw ProtocolError("unsupported request type");
@@ -596,6 +665,56 @@ void build_tunnel(const Config& config, const char* route_path) {
               << route.relays.size() << "\n";
 }
 
+void send_tunnel_message(const Config& config, const char* route_path,
+                         const char* tunnel_id_text, const char* text) {
+    std::ifstream input(route_path);
+    if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
+    const auto json = nlohmann::json::parse(input);
+    if (!json.is_object() || json.size() != 3 || !json.contains("relays") ||
+        !json.contains("destination") || !json.contains("ttl_seconds") ||
+        !json["relays"].is_array() || !json["destination"].is_string() ||
+        !json["ttl_seconds"].is_number_unsigned() || json["relays"].size() != 3) {
+        throw std::runtime_error("route file needs three relays, destination, and ttl_seconds");
+    }
+    TunnelRoute route;
+    try {
+        const auto uuid = boost::uuids::string_generator{}(tunnel_id_text);
+        std::copy(uuid.begin(), uuid.end(), route.id.begin());
+    } catch (const std::exception&) {
+        throw std::runtime_error("invalid tunnel UUID");
+    }
+    const auto identity = Identity::load_or_create(config.state_dir);
+    route.initiator = {identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+    for (const auto& relay : json["relays"]) {
+        if (!relay.is_string()) throw std::runtime_error("relay entries must be config file paths");
+        route.relays.push_back(contact_from_config(relay.get<std::string>().c_str()));
+    }
+    route.destination = contact_from_config(json["destination"].get<std::string>().c_str());
+    route.max_hops = static_cast<std::uint8_t>(route.relays.size());
+    const auto ttl = json["ttl_seconds"].get<std::uint32_t>();
+    if (ttl == 0 || ttl > 3600) throw std::runtime_error("TTL must be up to one hour");
+    route.expires_at = current_seconds() + ttl;
+    validate_tunnel_route(route, current_seconds(), 3);
+
+    const std::string message_text(text);
+    TunnelData message;
+    message.tunnel_id = route.id;
+    const auto uuid = boost::uuids::random_generator{}();
+    std::copy(uuid.begin(), uuid.end(), message.message_id.begin());
+    message.payload.assign(message_text.begin(), message_text.end());
+    Frame request{Kind::tunnel_data, message.message_id, encode_tunnel_data(message)};
+    const auto result = tunnel_rpc(config, route.relays.front(), std::move(request), route.relays.front().id);
+    if (result.kind != Kind::tunnel_ack) throw ProtocolError("destination did not acknowledge the message");
+    const auto [ack_tunnel, ack_message] = decode_tunnel_ack(result.payload);
+    if (ack_tunnel != message.tunnel_id || ack_message != message.message_id) {
+        throw ProtocolError("destination acknowledgement does not match the message");
+    }
+    boost::uuids::uuid message_uuid{};
+    std::copy(message.message_id.begin(), message.message_id.end(), message_uuid.begin());
+    std::cout << "app_ack message_id=" << boost::uuids::to_string(message_uuid)
+              << " delivered=true bytes=" << message.payload.size() << '\n';
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -619,13 +738,16 @@ int main(int argc, char** argv) {
             lookup_value(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
         } else if (command == "build-tunnel" && argc == 4) {
             build_tunnel(load_config(argv[1]), argv[3]);
+        } else if (command == "tunnel-send" && argc == 6) {
+            send_tunnel_message(load_config(argv[1]), argv[3], argv[4], argv[5]);
         } else {
             std::cerr << "Usage: overlay_node CONFIG serve | overlay_node CONFIG id | "
                          "overlay_node CONFIG ping PORT TEXT | "
                          "overlay_node CONFIG find-node PORT TARGET_NODE_ID_HEX | "
                          "overlay_node CONFIG publish PORT [ALIAS] | "
                          "overlay_node CONFIG find-value PORT RECORD_KEY_HEX | "
-                         "overlay_node CONFIG build-tunnel ROUTE_JSON\n";
+                         "overlay_node CONFIG build-tunnel ROUTE_JSON | "
+                         "overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE\n";
             return 2;
         }
     } catch (const std::exception& error) {

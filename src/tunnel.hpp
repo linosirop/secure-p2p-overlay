@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace overlay {
@@ -25,6 +26,12 @@ struct TunnelBuildRequest {
     std::size_t position = 0;
 };
 
+struct TunnelData {
+    TunnelId tunnel_id{};
+    RequestId message_id{};
+    Bytes payload;
+};
+
 enum class TunnelState { building, active, degraded, closing, dead };
 
 void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
@@ -32,6 +39,10 @@ void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
                            std::size_t maximum_relays = 16);
 Bytes encode_tunnel_build(const TunnelBuildRequest& request);
 TunnelBuildRequest decode_tunnel_build(const Bytes& payload);
+Bytes encode_tunnel_data(const TunnelData& data);
+TunnelData decode_tunnel_data(const Bytes& payload);
+Bytes encode_tunnel_ack(const TunnelId& tunnel_id, const RequestId& message_id);
+std::pair<TunnelId, RequestId> decode_tunnel_ack(const Bytes& payload);
 
 class TunnelLifecycle {
 public:
