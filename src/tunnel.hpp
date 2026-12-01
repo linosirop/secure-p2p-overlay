@@ -28,7 +28,7 @@ struct TunnelBuildRequest {
 enum class TunnelState { building, active, degraded, closing, dead };
 
 void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
-                           std::size_t minimum_relays = 2,
+                           std::size_t minimum_relays = 3,
                            std::size_t maximum_relays = 16);
 Bytes encode_tunnel_build(const TunnelBuildRequest& request);
 TunnelBuildRequest decode_tunnel_build(const Bytes& payload);

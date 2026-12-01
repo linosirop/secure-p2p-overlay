@@ -114,7 +114,7 @@ void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
 }
 
 TunnelLifecycle::TunnelLifecycle(TunnelRoute route) : route_(std::move(route)) {
-    validate_tunnel_route(route_, 0, 1);
+    validate_tunnel_route(route_, 0, 3);
 }
 
 void TunnelLifecycle::relay_acknowledged() {
@@ -136,7 +136,7 @@ void TunnelLifecycle::relay_failed() {
 
 void TunnelLifecycle::rebuild_started(TunnelRoute replacement) {
     if (state_ != TunnelState::degraded) throw std::logic_error("rebuild in invalid state");
-    validate_tunnel_route(replacement, 0, 1);
+    validate_tunnel_route(replacement, 0, 3);
     if (replacement.id == route_.id) throw std::invalid_argument("replacement tunnel needs a new id");
     route_ = std::move(replacement);
     acknowledgements_ = 0;
