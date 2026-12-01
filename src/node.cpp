@@ -164,6 +164,7 @@ void serve(const Config& config) {
         workers.push_back(std::async(std::launch::async, serve_client, std::move(socket),
                                      std::cref(config), state));
     }
+}
 
 std::vector<Contact> find_node_rpc(const Config& config, const Contact& requester,
                                    const boost::asio::ip::tcp::endpoint& endpoint,
