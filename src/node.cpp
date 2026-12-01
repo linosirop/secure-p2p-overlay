@@ -737,7 +737,8 @@ void send_tunnel_message(const Config& config, const char* route_path,
     boost::uuids::uuid message_uuid{};
     std::copy(message.message_id.begin(), message.message_id.end(), message_uuid.begin());
     std::cout << "app_ack message_id=" << boost::uuids::to_string(message_uuid)
-              << " delivered=true bytes=" << message.payload.size() << '\n';
+              << " delivered=true bytes=" << message_text.size()
+              << " ciphertext_bytes=" << message.payload.size() << '\n';
 }
 
 } // namespace
