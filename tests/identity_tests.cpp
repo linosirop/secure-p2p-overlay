@@ -39,6 +39,8 @@ int main() {
         const auto restarted = Identity::load_or_create(state_dir);
         check(restarted.node_id() == first.node_id(), "NodeID changed after restart");
         check(restarted.public_key() == first.public_key(), "public key changed after restart");
+        check(restarted.box_public_key() == first.box_public_key(),
+              "tunnel encryption public key changed after restart");
 
         const auto key_path = state_dir / "identity-ed25519.pem";
         check(std::filesystem::exists(key_path), "private identity key was not persisted");

@@ -1,5 +1,6 @@
 #include "security.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <random>
@@ -27,6 +28,32 @@ int main() {
     try {
         const auto client_identity = Identity::load_or_create(client_dir);
         const auto server_identity = Identity::load_or_create(server_dir);
+        const auto tunnel_context = Bytes(32, 7);
+        const std::string app_text = "only destination can read this";
+        const auto app_plaintext = std::span(reinterpret_cast<const std::uint8_t*>(app_text.data()),
+                                              app_text.size());
+        const auto sealed_app = seal_tunnel_payload(server_identity.box_public_key(),
+            tunnel_context, app_plaintext);
+        check(sealed_app.size() > app_plaintext.size() &&
+              !std::equal(app_plaintext.begin(), app_plaintext.end(), sealed_app.begin() + 44),
+              "application data was not encrypted for the destination");
+        check(open_tunnel_payload(server_identity.box_private_key(), server_identity.box_public_key(),
+              tunnel_context, sealed_app) == Bytes(app_plaintext.begin(), app_plaintext.end()),
+              "end-to-end application encryption round-trip failed");
+        auto modified_app = sealed_app;
+        modified_app.back() ^= 1;
+        expect_rejected([&] { (void)open_tunnel_payload(server_identity.box_private_key(),
+            server_identity.box_public_key(), tunnel_context, modified_app); },
+            "modified end-to-end ciphertext passed authentication");
+        auto wrong_context = tunnel_context;
+        wrong_context.front() ^= 1;
+        expect_rejected([&] { (void)open_tunnel_payload(server_identity.box_private_key(),
+            server_identity.box_public_key(), wrong_context, sealed_app); },
+            "end-to-end ciphertext was not bound to its tunnel/message id");
+        const auto binding = tunnel_key_binding_message(server_identity.box_public_key());
+        const auto binding_signature = server_identity.sign(binding);
+        check(Identity::verify_signature(server_identity.public_key(), binding, binding_signature),
+              "destination encryption key binding signature failed");
         auto client_state = create_client_hello(client_identity);
         auto server_state = accept_client_hello(server_identity, client_state.hello_payload);
         auto client_keys = finish_client_handshake(client_identity, client_state,

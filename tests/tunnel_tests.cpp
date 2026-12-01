@@ -1,5 +1,6 @@
 #include "tunnel.hpp"
 #include "identity.hpp"
+#include "security.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -54,12 +55,19 @@ int main() {
         wire_route.initiator = make_contact(0);
         wire_route.relays = {make_contact(1), make_contact(2), make_contact(3)};
         wire_route.destination = make_contact(4);
+        wire_route.destination_box_public_key = identities[4].box_public_key();
+        wire_route.destination_box_signature = identities[4].sign(
+            tunnel_key_binding_message(wire_route.destination_box_public_key));
         wire_route.max_hops = 5;
         wire_route.expires_at = 600;
         const auto decoded = decode_tunnel_build(encode_tunnel_build({wire_route, 1}));
         if (decoded.position != 1 || decoded.route.id != wire_route.id ||
             decoded.route.relays != wire_route.relays || decoded.route.destination != wire_route.destination) {
             throw std::runtime_error("tunnel build codec did not round-trip");
+        }
+        if (decoded.route.destination_box_public_key != wire_route.destination_box_public_key ||
+            decoded.route.destination_box_signature != wire_route.destination_box_signature) {
+            throw std::runtime_error("destination encryption key binding did not round-trip");
         }
         TunnelData message;
         message.tunnel_id = wire_route.id;
