@@ -28,8 +28,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Test experiment analysis
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Run 12-node star and ring lookup trials
-        run: python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 12 --lookups 30 --output results/scale-${{ github.sha }}
+      - name: Run five independent 12-node star and ring trials
+        run: python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 12 --lookups 30 --repetitions 5 --output results/scale-${{ github.sha }}
       - name: Analyze raw scale measurements
         run: |
           python3 scripts/analyze_experiment.py results/scale-${{ github.sha }}/star/manifest.json results/scale-${{ github.sha }}/star/observations.csv
