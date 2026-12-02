@@ -64,7 +64,7 @@ jobs:
           for trial in 1 2 3 4 5; do
             bash scripts/dht_demo.sh build/overlay_node > results/failure-series/keeper-${trial}.log
           done
-          test "$(grep -l 'FIND_VALUE after keeper failure' results/failure-series/keeper-*.log | wc -l)" -eq 5
+          test "$(grep -l 'FIND_VALUE after bootstrap failure' results/failure-series/keeper-*.log | wc -l)" -eq 5
       - name: Upload extended and failure data
         uses: actions/upload-artifact@v4
         with:
