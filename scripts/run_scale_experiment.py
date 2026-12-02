@@ -199,8 +199,8 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=SEED_DEFAULT)
     parser.add_argument("--repetitions", type=int, default=1)
     args = parser.parse_args()
-    if not 12 <= args.nodes <= 15:
-        parser.error("--nodes must be between 12 and 15 for the required-scale trial")
+    if not 12 <= args.nodes <= 21:
+        parser.error("--nodes must be between 12 and 21")
     if args.lookups < 1:
         parser.error("--lookups must be positive")
     if not 1 <= args.repetitions <= 20:
@@ -248,3 +248,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
