@@ -26,5 +26,7 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure
+      - name: Test experiment analysis
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
       - name: Build serialization comparison
         run: cmake --build build --target compare_formats
