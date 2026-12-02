@@ -2,7 +2,7 @@
 
 ## Цель и ограничения
 
-План фиксирует, как собрать воспроизводимые измерения после реализации стенда требуемого масштаба. Он не содержит синтетических «результатов»: до выполнения сценариев таблицы должны оставаться пустыми. Текущие демонстрации подтверждают отдельные сценарии на локальных процессах и не доказывают работу продвинутой сети из 21 узла.
+Скрипт `scripts/run_scale_experiment.py` запускает отдельные процессы 12 узлов на loopback для `star` и `ring`, измеряет начальные lookup-присоединения и выполняет 30 поисков случайных NodeID на каждую схему. Цели генерирует только контроллер; они не совпадают с NodeID узлов и не передаются в их конфигурации. GitHub Actions сохраняет manifest, исходный CSV, трассы и сводки как артефакт workflow. Этот первый прогон не заменяет полную серию: ещё нужны 5 независимых запусков сходимости и серии отказов хранителей/ретрансляторов и доставки сообщений.
 
 ## Факторы и отклики
 
@@ -18,14 +18,16 @@
 
 ## Машиночитаемые артефакты
 
-Один каталог прогона содержит `manifest.json`, исходный `observations.csv` и результаты анализа. Не редактируйте исходный CSV после измерений. Каждая строка имеет `trial_id,scenario,metric,value,unit,timestamp_utc`; неудачная операция сохраняется как строка с `metric=success` и `value=0`, а не удаляется.
+Один каталог прогона содержит `manifest.json`, исходный `observations.csv`, `lookup-traces.jsonl`, конфигурации, логи процессов и результаты анализа. Не редактируйте исходный CSV после измерений. Каждая строка имеет `trial_id,scenario,metric,value,unit,timestamp_utc`; неудачная операция сохраняется как строка с `metric=success` и `value=0`, а не удаляется.
 
 Manifest должен включать `commit`, `config_sha256`, `seed`, `started_at_utc`, `clock`, `N`, `k`, `alpha`, `R`, `timeouts`, `bootstrap_scheme`, `underlay` и версии инструментов. Для каждой конфигурации изменяется ровно один фактор.
 
-Проверка обязательных полей и сводная статистика выполняются из корня:
+Запуск двух топологий и анализ выполняются из корня:
 
 ```bash
-python3 scripts/analyze_experiment.py results/run-001/manifest.json results/run-001/observations.csv
+python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 12 --lookups 30
+python3 scripts/analyze_experiment.py results/scale-YYYYMMDDTHHMMSSZ/star/manifest.json results/scale-YYYYMMDDTHHMMSSZ/star/observations.csv
+python3 scripts/analyze_experiment.py results/scale-YYYYMMDDTHHMMSSZ/ring/manifest.json results/scale-YYYYMMDDTHHMMSSZ/ring/observations.csv
 ```
 
 Скрипт пишет `summary.csv`, `summary.json` и SVG-графики в соседний каталог `analysis/`. Для каждой группы приводятся объём выборки, минимум, максимум, медиана и среднее. p95 считается только при `n >= 20`; p99 скрипт не выводит. Если в сырых данных недостаточно строк для требуемого объёма, сводка показывает фактическое `n`, не подменяя его целевым числом.
