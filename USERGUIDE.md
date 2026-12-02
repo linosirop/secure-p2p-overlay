@@ -35,6 +35,7 @@ overlay_node CONFIG publish PORT [ALIAS]
 overlay_node CONFIG find-value PORT RECORD_KEY_HEX
 overlay_node CONFIG build-tunnel ROUTE_JSON
 overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE
+overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID
 ```
 
 `serve` запускает узел. `id` выводит NodeID и создаёт постоянную идентичность в `state_dir`, если её ещё нет. Команды `ping`, `find-node`, `publish` и `find-value` используют адрес узла начальной связи как bootstrap. Для поиска укажите полный 64-символьный hex NodeID; для чтения — ключ записи, напечатанный `publish`.
@@ -49,7 +50,7 @@ overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE
 }
 ```
 
-Сначала `build-tunnel` выводит UUID активного маршрута. Передайте этот UUID команде `tunnel-send` с тем же файлом маршрута. Сообщение шифруется для адресата, который должен использовать постоянный каталог `state_dir`. Ретрансляторы видят маршрут, размеры и время передачи, но не открытый текст.
+Сначала `build-tunnel` выводит UUID активного маршрута. Передайте этот UUID команде `tunnel-send` с тем же файлом маршрута. Команда `tunnel-close` принимает конфигурацию первого ретранслятора и UUID; запрос проходит по туннелю, удаляет его состояние на каждом узле и возвращает подтверждение. Сообщение шифруется для адресата, который должен использовать постоянный каталог `state_dir`. Ретрансляторы видят маршрут, размеры и время передачи, но не открытый текст.
 
 ## Настройки и результаты
 

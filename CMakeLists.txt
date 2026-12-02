@@ -24,6 +24,9 @@ target_link_libraries(overlay PUBLIC
     Threads::Threads
     OpenSSL::Crypto
 )
+if(WIN32)
+    target_link_libraries(overlay PUBLIC ws2_32)
+endif()
 
 add_executable(overlay_node src/node.cpp)
 target_link_libraries(overlay_node PRIVATE overlay)
