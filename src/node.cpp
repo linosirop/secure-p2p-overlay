@@ -712,8 +712,10 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
         }
     }
     const auto nearest = candidates.closest(target, config.bucket_size);
+    const bool found_target = std::any_of(nearest.begin(), nearest.end(),
+        [&](const Contact& contact) { return contact.id == target; });
     std::cout << "lookup target=" << node_id_hex(target) << " rpc_count=" << rpc_count
-              << " contacts=" << nearest.size() << '\n';
+              << " contacts=" << nearest.size() << " found=" << (found_target ? "true" : "false") << '\n';
     for (const auto& contact : nearest) {
         std::cout << "contact=" << node_id_hex(contact.id) << " endpoint="
                   << contact.host << ':' << contact.port << '\n';
