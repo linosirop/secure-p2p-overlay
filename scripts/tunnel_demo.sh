@@ -67,6 +67,17 @@ grep -Eq 'app_ack message_id=[0-9a-f-]{36} delivered=true bytes=20' "$run_dir/me
 for name in b c d e; do grep -q 'received TUNNEL_BUILD' "$run_dir/$name.log"; done
 for name in b c d; do grep -q 'received TUNNEL_DATA' "$run_dir/$name.log"; done
 grep -q 'application_message id=.*text="hello through relays"' "$run_dir/e.log"
+"$node" "$run_dir/e.json" message-history >"$run_dir/history-export.jsonl" 2>"$run_dir/history-export.log"
+grep -q '"text":"hello through relays"' "$run_dir/history-export.jsonl"
+grep -q 'message_history entries=1' "$run_dir/history-export.log"
+python3 - "$run_dir/state-e/message-history.jsonl" <<'PY'
+import json, pathlib, sys
+history = pathlib.Path(sys.argv[1])
+entries = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()]
+assert len(entries) == 1, f"expected one persisted message, got {len(entries)}"
+assert entries[0]["text"] == "hello through relays"
+assert len(entries[0]["message_id"]) == 36
+PY
 for name in b c d; do
     if grep -q 'hello through relays' "$run_dir/$name.log"; then
         echo "relay $name saw end-to-end plaintext" >&2
@@ -105,6 +116,13 @@ recovered_route=$(sed -nE 's/.* recovered=true old_tunnel=[0-9a-f-]{36} tunnel_i
 for name in f g h; do grep -q 'received TUNNEL_BUILD' "$run_dir/$name.log"; grep -q 'received TUNNEL_DATA' "$run_dir/$name.log"; done
 grep -q 'application_message id=.*text="recovered through relays"' "$run_dir/e.log"
 [[ $(grep -c 'text="recovered through relays"' "$run_dir/e.log") -eq 1 ]]
+python3 - "$run_dir/state-e/message-history.jsonl" <<'PY'
+import json, pathlib, sys
+history = pathlib.Path(sys.argv[1])
+entries = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()]
+recovered = [entry for entry in entries if entry["text"] == "recovered through relays"]
+assert len(recovered) == 1, f"expected one persisted recovered message, got {len(recovered)}"
+PY
 for name in f g h; do
     if grep -q 'recovered through relays' "$run_dir/$name.log"; then
         echo "fallback relay $name saw end-to-end plaintext" >&2
