@@ -71,6 +71,7 @@ wait "${pids[a]}" 2>/dev/null || true
 unset 'pids[a]'
 "$node" "$run_dir/b.json" find-value "$port_d" "$record_key" >"$run_dir/find-after-failure.log"
 grep -q "record_key=$record_key" "$run_dir/find-after-failure.log"
-echo "DHT demo passed: bootstrap discovery, three STORE replicas, and FIND_VALUE after keeper failure"
+echo "DHT demo passed: bootstrap discovery, three STORE replicas, and FIND_VALUE after bootstrap failure"
 echo "Logs: $run_dir"
+exit 0
 
