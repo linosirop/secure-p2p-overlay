@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Run reproducible 12-node star/ring DHT lookup trials and save raw data."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import random
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+CSV_FIELDS = ("trial_id", "scenario", "metric", "value", "unit", "timestamp_utc")
+NODES_DEFAULT = 12
+LOOKUPS_DEFAULT = 30
+SEED_DEFAULT = 20261202
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def available_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def run_cli(node: Path, config: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(node), str(config), *args], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=timeout, check=False,
+    )
+
+
+def wait_ready(process: subprocess.Popen[bytes], log_path: Path, timeout: float = 15) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"node exited with {process.returncode}; see {log_path}")
+        try:
+            if "listening on" in log_path.read_text(encoding="utf-8", errors="replace"):
+                return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.05)
+    raise TimeoutError(f"node did not become ready; see {log_path}")
+
+
+def append_observation(writer: csv.DictWriter, trial: str, scenario: str,
+                       metric: str, value: int | float, unit: str) -> None:
+    writer.writerow({"trial_id": trial, "scenario": scenario, "metric": metric,
+                     "value": value, "unit": unit, "timestamp_utc": utc_now()})
+
+
+def version_line(command: str) -> str:
+    try:
+        result = subprocess.run([command, "--version"], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unavailable"
+    return result.stdout.splitlines()[0] if result.stdout.splitlines() else "unavailable"
+
+
+def run_topology(node: Path, base_config: dict, output: Path, scheme: str,
+                 nodes: int, lookups: int, seed: int) -> None:
+    run_dir = output / scheme
+    run_dir.mkdir(parents=True, exist_ok=False)
+    rng = random.Random(seed ^ (0x51A7 if scheme == "star" else 0xA117))
+    config_paths: list[Path] = []
+    ports: list[int] = []
+    (run_dir / "logs").mkdir(parents=True)
+    for index in range(nodes):
+        name = f"node-{index:02d}"
+        config = dict(base_config)
+        config["port"] = available_port()
+        config["state_dir"] = str((run_dir / "state" / name).resolve())
+        config["timeout_seconds"] = min(float(config.get("timeout_seconds", 2)), 2.0)
+        path = run_dir / "configs" / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        ports.append(config["port"])
+        config_paths.append(path)
+
+    configs_blob = json.dumps([json.loads(path.read_text(encoding="utf-8")) for path in config_paths],
+                              sort_keys=True, separators=(",", ":")).encode()
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    manifest = {
+        "commit": commit,
+        "config_sha256": hashlib.sha256(configs_blob).hexdigest(),
+        "seed": seed,
+        "started_at_utc": utc_now(),
+        "clock": "time.perf_counter; UTC wall clock for event timestamps",
+        "N": nodes,
+        "k": int(base_config["k_bucket_size"]),
+        "alpha": int(base_config["alpha"]),
+        "R": int(base_config["replication_factor"]),
+        "timeouts": {"rpc_seconds": float(base_config["timeout_seconds"]), "process_seconds": 60},
+        "bootstrap_scheme": scheme,
+        "underlay": "127.0.0.1 loopback, one host",
+        "tools": {"python": sys.version.split()[0], "cmake": version_line("cmake"),
+                  "cxx": version_line("c++"), "node_binary": str(node),
+                  "node_binary_sha256": hashlib.sha256(node.read_bytes()).hexdigest()},
+        "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    processes: list[subprocess.Popen[bytes]] = []
+    log_handles = []
+    try:
+        for index, config_path in enumerate(config_paths):
+            log_handle = (run_dir / "logs" / f"node-{index:02d}.log").open("wb")
+            log_handles.append(log_handle)
+            process = subprocess.Popen([str(node), str(config_path), "serve"],
+                                       stdout=log_handle, stderr=subprocess.STDOUT)
+            processes.append(process)
+        for index, process in enumerate(processes):
+            wait_ready(process, run_dir / "logs" / f"node-{index:02d}.log")
+
+        identities: list[str] = []
+        for config_path in config_paths:
+            result = run_cli(node, config_path, "id")
+            if result.returncode != 0:
+                raise RuntimeError(f"id command failed: {result.stderr.strip()}")
+            identities.append(result.stdout.strip())
+
+        observations_path = run_dir / "observations.csv"
+        trace_path = run_dir / "lookup-traces.jsonl"
+        with observations_path.open("w", newline="", encoding="utf-8") as raw, \
+                trace_path.open("w", encoding="utf-8") as traces:
+            writer = csv.DictWriter(raw, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            for index in range(1, nodes):
+                bootstrap = 0 if scheme == "star" else index - 1
+                started = time.perf_counter()
+                result = run_cli(node, config_paths[index], "find-node", str(ports[bootstrap]), identities[index])
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                success = result.returncode == 0 and bool(re.search(r"rpc_count=\d+", result.stdout))
+                trial = f"join-{index:02d}"
+                append_observation(writer, trial, f"join_{scheme}", "success", int(success), "bool")
+                append_observation(writer, trial, f"join_{scheme}", "duration", elapsed_ms, "ms")
+                traces.write(json.dumps({"trial_id": trial, "bootstrap_index": bootstrap,
+                    "node_index": index, "target_node_id": identities[index], "returncode": result.returncode,
+                    "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
+
+            for lookup_index in range(lookups):
+                initiator = lookup_index % nodes
+                bootstrap = 0 if scheme == "star" else (initiator - 1) % nodes
+                target = f"{rng.getrandbits(256):064x}"
+                while target in identities:
+                    target = f"{rng.getrandbits(256):064x}"
+                started = time.perf_counter()
+                result = run_cli(node, config_paths[initiator], "find-node", str(ports[bootstrap]), target)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                match = re.search(r"lookup target=[0-9a-f]{64} rpc_count=(\d+) contacts=(\d+)(?: found=(true|false))?", result.stdout)
+                rpc_count = int(match.group(1)) if match else 0
+                contacts = int(match.group(2)) if match else 0
+                success = result.returncode == 0 and contacts > 0
+                trial = f"lookup-{lookup_index:03d}"
+                append_observation(writer, trial, f"lookup_{scheme}", "success", int(success), "bool")
+                append_observation(writer, trial, f"lookup_{scheme}", "rpc_count", rpc_count, "rpc")
+                append_observation(writer, trial, f"lookup_{scheme}", "duration", elapsed_ms, "ms")
+                append_observation(writer, trial, f"lookup_{scheme}", "multi_hop", int(rpc_count > 1), "bool")
+                traces.write(json.dumps({"trial_id": trial, "initiator_index": initiator,
+                    "bootstrap_index": bootstrap, "target_node_id": target, "returncode": result.returncode,
+                    "rpc_count": rpc_count, "contacts": contacts, "elapsed_ms": elapsed_ms,
+                    "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
+        print(f"{scheme}: {nodes} nodes, {lookups} random-target lookups; data: {run_dir}")
+    finally:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+        for process in processes:
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=3)
+        for handle in log_handles:
+            handle.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--node", type=Path, default=Path("build/overlay_node"))
+    parser.add_argument("--config", type=Path, default=Path("configs/node-a.json"))
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--nodes", type=int, default=NODES_DEFAULT)
+    parser.add_argument("--lookups", type=int, default=LOOKUPS_DEFAULT)
+    parser.add_argument("--seed", type=int, default=SEED_DEFAULT)
+    args = parser.parse_args()
+    if not 12 <= args.nodes <= 15:
+        parser.error("--nodes must be between 12 and 15 for the required-scale trial")
+    if args.lookups < 1:
+        parser.error("--lookups must be positive")
+    node = args.node.resolve()
+    config_path = args.config.resolve()
+    if not node.is_file():
+        parser.error(f"node binary not found: {node}")
+    if not config_path.is_file():
+        parser.error(f"base config not found: {config_path}")
+    output = args.output.resolve() if args.output else Path("results") / f"scale-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    output.mkdir(parents=True, exist_ok=False)
+    base_config = json.loads(config_path.read_text(encoding="utf-8"))
+    for scheme in ("star", "ring"):
+        run_topology(node, base_config, output, scheme, args.nodes, args.lookups, args.seed)
+    print(f"Raw experiment data saved to {output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
