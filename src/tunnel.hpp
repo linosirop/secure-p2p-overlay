@@ -45,6 +45,8 @@ Bytes encode_tunnel_data(const TunnelData& data);
 TunnelData decode_tunnel_data(const Bytes& payload);
 Bytes encode_tunnel_ack(const TunnelId& tunnel_id, const RequestId& message_id);
 std::pair<TunnelId, RequestId> decode_tunnel_ack(const Bytes& payload);
+Bytes encode_tunnel_close(const TunnelId& tunnel_id);
+TunnelId decode_tunnel_close(const Bytes& payload);
 
 class TunnelLifecycle {
 public:

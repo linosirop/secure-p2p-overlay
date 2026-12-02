@@ -1,29 +1,62 @@
 #include "transport.hpp"
 
 #include <cerrno>
-#include <climits>
-#include <poll.h>
+#include <chrono>
 #include <system_error>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/select.h>
+#endif
 
 namespace overlay {
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
-void wait_ready(tcp::socket& socket, short events, Clock::time_point deadline) {
-    pollfd descriptor{socket.native_handle(), events, 0};
+void wait_ready(tcp::socket& socket, bool for_read, Clock::time_point deadline) {
+    const auto descriptor = socket.native_handle();
     for (;;) {
         const auto remaining = std::chrono::ceil<Timeout>(deadline - Clock::now()).count();
         if (remaining <= 0) {
             throw ProtocolError("frame timed out");
         }
-        const int result = ::poll(&descriptor, 1, static_cast<int>(std::min<long long>(remaining, INT_MAX)));
+        fd_set read_set;
+        fd_set write_set;
+        FD_ZERO(&read_set);
+        FD_ZERO(&write_set);
+        if (for_read) {
+            FD_SET(descriptor, &read_set);
+        } else {
+            FD_SET(descriptor, &write_set);
+        }
+        const auto microseconds = std::chrono::duration_cast<std::chrono::microseconds>(
+            Timeout(remaining));
+        timeval wait{};
+        wait.tv_sec = static_cast<long>(microseconds.count() / 1'000'000);
+        wait.tv_usec = static_cast<long>(microseconds.count() % 1'000'000);
+#ifdef _WIN32
+        const int result = ::select(0, for_read ? &read_set : nullptr,
+                                    for_read ? nullptr : &write_set, nullptr, &wait);
+#else
+        const int result = ::select(descriptor + 1, for_read ? &read_set : nullptr,
+                                    for_read ? nullptr : &write_set, nullptr, &wait);
+#endif
         if (result > 0) {
             return;
         }
-        if (result < 0 && errno != EINTR) {
-            throw std::system_error(errno, std::generic_category(), "poll");
+        if (result == 0) {
+            continue;
         }
+#ifdef _WIN32
+        const int error = ::WSAGetLastError();
+        if (error != WSAEINTR) {
+            throw boost::system::system_error(error, boost::system::system_category(), "select");
+        }
+#else
+        if (errno != EINTR) throw std::system_error(errno, std::generic_category(), "select");
+#endif
     }
 }
 
@@ -65,7 +98,7 @@ std::optional<Frame> receive(tcp::socket& socket, std::uint8_t version,
     const auto deadline = Clock::now() + timeout;
     return read_frame([&](std::span<std::uint8_t> buffer) -> std::size_t {
         for (;;) {
-            wait_ready(socket, POLLIN, deadline);
+            wait_ready(socket, true, deadline);
             boost::system::error_code error;
             const auto count = socket.read_some(boost::asio::buffer(buffer.data(), buffer.size()), error);
             if (error == boost::asio::error::eof) {
@@ -87,7 +120,7 @@ void send(tcp::socket& socket, const Frame& frame, std::uint8_t version,
     const auto deadline = Clock::now() + timeout;
     std::size_t offset = 0;
     while (offset < data.size()) {
-        wait_ready(socket, POLLOUT, deadline);
+        wait_ready(socket, false, deadline);
         boost::system::error_code error;
         offset += socket.write_some(boost::asio::buffer(data.data() + offset, data.size() - offset), error);
         if (error && !would_block(error)) {

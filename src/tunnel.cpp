@@ -158,6 +158,19 @@ std::pair<TunnelId, RequestId> decode_tunnel_ack(const Bytes& payload) {
     return {tunnel_id, message_id};
 }
 
+Bytes encode_tunnel_close(const TunnelId& tunnel_id) {
+    if (tunnel_id == TunnelId{}) throw ProtocolError("invalid TUNNEL_CLOSE tunnel id");
+    return Bytes(tunnel_id.begin(), tunnel_id.end());
+}
+
+TunnelId decode_tunnel_close(const Bytes& payload) {
+    if (payload.size() != TunnelId{}.size()) throw ProtocolError("invalid TUNNEL_CLOSE payload");
+    TunnelId tunnel_id{};
+    std::copy(payload.begin(), payload.end(), tunnel_id.begin());
+    if (tunnel_id == TunnelId{}) throw ProtocolError("empty TUNNEL_CLOSE tunnel id");
+    return tunnel_id;
+}
+
 void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
                            std::size_t minimum_relays, std::size_t maximum_relays) {
     if (route.id == TunnelId{}) throw std::invalid_argument("tunnel_id must be non-zero");

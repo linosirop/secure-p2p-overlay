@@ -51,7 +51,8 @@ std::optional<Frame> read_frame(const ReadSome& read, std::uint8_t version, std:
         throw ProtocolError("unknown version");
     }
     const auto kind = static_cast<Kind>(header[1]);
-    if (!((kind >= Kind::ping && kind <= Kind::handshake_response) || kind == Kind::error)) {
+    if (!((kind >= Kind::ping && kind <= Kind::handshake_response) ||
+          kind == Kind::tunnel_close_ok || kind == Kind::error)) {
         throw ProtocolError("unknown message type");
     }
     std::uint32_t length = 0;
