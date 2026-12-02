@@ -46,3 +46,23 @@ jobs:
           if-no-files-found: error
       - name: Build serialization comparison
         run: cmake --build build --target compare_formats
+      - name: Run 20-node extended scale trial
+        run: |
+          python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 20 --lookups 10 --repetitions 1 --output results/scale-20-${{ github.sha }}
+          python3 scripts/analyze_experiment.py results/scale-20-${{ github.sha }}/star/manifest.json results/scale-20-${{ github.sha }}/star/observations.csv
+          python3 scripts/analyze_experiment.py results/scale-20-${{ github.sha }}/ring/manifest.json results/scale-20-${{ github.sha }}/ring/observations.csv
+      - name: Run five relay failure trials
+        run: |
+          mkdir -p results/failure-series
+          for trial in 1 2 3 4 5; do
+            bash scripts/tunnel_demo.sh build/overlay_node > results/failure-series/relay-${trial}.log
+          done
+          test "$(grep -l 'relay failure, automatic rebuild' results/failure-series/relay-*.log | wc -l)" -eq 5
+      - name: Upload extended and failure data
+        uses: actions/upload-artifact@v4
+        with:
+          name: extended-scale-and-failures-${{ github.sha }}
+          path: |
+            results/scale-20-${{ github.sha }}
+            results/failure-series
+          if-no-files-found: error
