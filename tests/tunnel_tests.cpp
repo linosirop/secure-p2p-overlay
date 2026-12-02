@@ -82,6 +82,12 @@ int main() {
         if (ack.first != message.tunnel_id || ack.second != message.message_id) {
             throw std::runtime_error("tunnel acknowledgement codec did not round-trip");
         }
+        const auto close_payload = encode_tunnel_close(message.tunnel_id);
+        if (decode_tunnel_close(close_payload) != message.tunnel_id) {
+            throw std::runtime_error("tunnel close codec did not round-trip");
+        }
+        rejected([&] { encode_tunnel_close(TunnelId{}); });
+        rejected([&] { decode_tunnel_close(Bytes{1, 2, 3}); });
         auto truncated = encode_tunnel_data(message);
         truncated.pop_back();
         rejected([&] { decode_tunnel_data(truncated); });
