@@ -41,7 +41,29 @@ struct NodeState {
     explicit NodeState(const Config& config)
         : identity(Identity::load_or_create(config.state_dir)),
           routing(identity.node_id(), config.bucket_size),
-          self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port} {}
+          self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port},
+          message_history_path(std::filesystem::path(config.state_dir) / "message-history.jsonl") {
+        std::filesystem::create_directories(config.state_dir);
+        std::ifstream history(message_history_path);
+        std::string line;
+        const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+        while (std::getline(history, line)) {
+            try {
+                const auto entry = nlohmann::json::parse(line);
+                const auto received = entry.at("received_unix_seconds").get<std::uint64_t>();
+                if (received + 3600 <= now) continue;
+                const auto initiator = node_id_from_hex(entry.at("initiator_node_id").get<std::string>());
+                const auto uuid = boost::uuids::string_generator{}(
+                    entry.at("message_id").get<std::string>());
+                RequestId message_id{};
+                std::copy(uuid.begin(), uuid.end(), message_id.begin());
+                delivered_messages.emplace(std::pair{initiator, message_id}, received + 3600);
+            } catch (const std::exception&) {
+                // Ignore malformed or incomplete trailing history records.
+            }
+        }
+    }
 
     Identity identity;
     RoutingTable routing;
@@ -52,6 +74,7 @@ struct NodeState {
     std::map<TunnelId, TunnelRoute> tunnels;
     std::mutex delivered_mutex;
     std::map<std::pair<NodeId, RequestId>, std::uint64_t> delivered_messages;
+    std::filesystem::path message_history_path;
 };
 
 std::uint64_t current_seconds() {
@@ -376,8 +399,15 @@ void serve_client(tcp::socket socket, const Config& config,
                             if (state->delivered_messages.size() >= 10'000) {
                                 throw ProtocolError("destination delivery cache is full");
                             }
-                            first_delivery = state->delivered_messages.emplace(
-                                delivery_id, now + 3600).second;
+                            std::ofstream history(state->message_history_path, std::ios::app);
+                            if (!history) throw ProtocolError("could not open message history");
+                            history << nlohmann::json{{"message_id", id_string(message.message_id)},
+                                {"initiator_node_id", node_id_hex(route.initiator.id)},
+                                {"received_unix_seconds", now},
+                                {"text", std::string(plaintext.begin(), plaintext.end())}}.dump() << '\n';
+                            history.flush();
+                            if (!history) throw ProtocolError("could not persist message history");
+                            first_delivery = state->delivered_messages.emplace(delivery_id, now + 3600).second;
                         }
                     }
                     if (first_delivery) {
@@ -901,6 +931,27 @@ void close_tunnel(const Config& config, const char* first_relay_config,
     std::cout << "tunnel_id=" << tunnel_id_text << " state=closed\n";
 }
 
+void show_message_history(const Config& config) {
+    const auto path = std::filesystem::path(config.state_dir) / "message-history.jsonl";
+    std::ifstream history(path);
+    if (!history) {
+        if (!std::filesystem::exists(path)) {
+            std::cout << "message_history entries=0\n";
+            return;
+        }
+        throw std::runtime_error("could not read message history");
+    }
+    std::size_t entries = 0;
+    std::string line;
+    while (std::getline(history, line)) {
+        if (line.empty()) continue;
+        std::cout << line << '\n';
+        ++entries;
+    }
+    if (!history.eof()) throw std::runtime_error("error while reading message history");
+    std::cerr << "message_history entries=" << entries << " path=" << path.string() << '\n';
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -928,6 +979,8 @@ int main(int argc, char** argv) {
             send_tunnel_message(load_config(argv[1]), argv[3], argv[4], argv[5]);
         } else if (command == "tunnel-close" && argc == 5) {
             close_tunnel(load_config(argv[1]), argv[3], argv[4]);
+        } else if (command == "message-history" && argc == 3) {
+            show_message_history(load_config(argv[1]));
         } else {
             std::cerr << "Usage: overlay_node CONFIG serve | overlay_node CONFIG id | "
                          "overlay_node CONFIG ping PORT TEXT | "
@@ -936,7 +989,8 @@ int main(int argc, char** argv) {
                          "overlay_node CONFIG find-value PORT RECORD_KEY_HEX | "
                          "overlay_node CONFIG build-tunnel ROUTE_JSON | "
                          "overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE | "
-                         "overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID\n";
+                         "overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID | "
+                         "overlay_node CONFIG message-history\n";
             return 2;
         }
     } catch (const std::exception& error) {
