@@ -70,9 +70,8 @@ def version_line(command: str) -> str:
     return result.stdout.splitlines()[0] if result.stdout.splitlines() else "unavailable"
 
 
-def run_topology(node: Path, base_config: dict, output: Path, scheme: str,
+def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                  nodes: int, lookups: int, seed: int) -> None:
-    run_dir = output / scheme
     run_dir.mkdir(parents=True, exist_ok=False)
     rng = random.Random(seed ^ (0x51A7 if scheme == "star" else 0xA117))
     config_paths: list[Path] = []
@@ -146,7 +145,7 @@ def run_topology(node: Path, base_config: dict, output: Path, scheme: str,
                 result = run_cli(node, config_paths[index], "find-node", str(ports[bootstrap]), identities[index])
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 success = result.returncode == 0 and bool(re.search(r"rpc_count=\d+", result.stdout))
-                trial = f"join-{index:02d}"
+                trial = f"seed-{seed}-join-{index:02d}"
                 append_observation(writer, trial, f"join_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"join_{scheme}", "duration", elapsed_ms, "ms")
                 traces.write(json.dumps({"trial_id": trial, "bootstrap_index": bootstrap,
@@ -166,7 +165,7 @@ def run_topology(node: Path, base_config: dict, output: Path, scheme: str,
                 rpc_count = int(match.group(1)) if match else 0
                 contacts = int(match.group(2)) if match else 0
                 success = result.returncode == 0 and contacts > 0
-                trial = f"lookup-{lookup_index:03d}"
+                trial = f"seed-{seed}-lookup-{lookup_index:03d}"
                 append_observation(writer, trial, f"lookup_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"lookup_{scheme}", "rpc_count", rpc_count, "rpc")
                 append_observation(writer, trial, f"lookup_{scheme}", "duration", elapsed_ms, "ms")
@@ -198,11 +197,14 @@ def main() -> int:
     parser.add_argument("--nodes", type=int, default=NODES_DEFAULT)
     parser.add_argument("--lookups", type=int, default=LOOKUPS_DEFAULT)
     parser.add_argument("--seed", type=int, default=SEED_DEFAULT)
+    parser.add_argument("--repetitions", type=int, default=1)
     args = parser.parse_args()
     if not 12 <= args.nodes <= 15:
         parser.error("--nodes must be between 12 and 15 for the required-scale trial")
     if args.lookups < 1:
         parser.error("--lookups must be positive")
+    if not 1 <= args.repetitions <= 20:
+        parser.error("--repetitions must be between 1 and 20")
     node = args.node.resolve()
     config_path = args.config.resolve()
     if not node.is_file():
@@ -213,7 +215,33 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=False)
     base_config = json.loads(config_path.read_text(encoding="utf-8"))
     for scheme in ("star", "ring"):
-        run_topology(node, base_config, output, scheme, args.nodes, args.lookups, args.seed)
+        scheme_dir = output / scheme
+        scheme_dir.mkdir()
+        combined_rows: list[dict[str, str]] = []
+        trial_manifests = []
+        for repetition in range(args.repetitions):
+            seed = args.seed + repetition
+            trial_dir = scheme_dir / f"trial-{repetition + 1:02d}"
+            run_topology(node, base_config, trial_dir, scheme, args.nodes, args.lookups, seed)
+            trial_manifests.append(json.loads((trial_dir / "manifest.json").read_text(encoding="utf-8")))
+            with (trial_dir / "observations.csv").open(newline="", encoding="utf-8") as source:
+                combined_rows.extend(csv.DictReader(source))
+        with (scheme_dir / "observations.csv").open("w", newline="", encoding="utf-8") as target:
+            writer = csv.DictWriter(target, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            writer.writerows(combined_rows)
+        combined_manifest = dict(trial_manifests[0])
+        combined_manifest["config_sha256"] = hashlib.sha256(
+            "".join(item["config_sha256"] for item in trial_manifests).encode()
+        ).hexdigest()
+        combined_manifest["seed"] = args.seed
+        combined_manifest["repetitions"] = args.repetitions
+        combined_manifest["trial_manifests"] = [
+            {"seed": item["seed"], "started_at_utc": item["started_at_utc"],
+             "config_sha256": item["config_sha256"], "node_binary_sha256": item["tools"]["node_binary_sha256"]}
+            for item in trial_manifests
+        ]
+        (scheme_dir / "manifest.json").write_text(json.dumps(combined_manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Raw experiment data saved to {output}")
     return 0
 
