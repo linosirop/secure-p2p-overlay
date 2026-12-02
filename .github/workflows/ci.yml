@@ -34,6 +34,10 @@ jobs:
         run: |
           python3 scripts/analyze_experiment.py results/scale-${{ github.sha }}/star/manifest.json results/scale-${{ github.sha }}/star/observations.csv
           python3 scripts/analyze_experiment.py results/scale-${{ github.sha }}/ring/manifest.json results/scale-${{ github.sha }}/ring/observations.csv
+      - name: Print scale summary tables
+        run: |
+          cat results/scale-${{ github.sha }}/star/analysis/summary.csv
+          cat results/scale-${{ github.sha }}/ring/analysis/summary.csv
       - name: Upload scale experiment data
         uses: actions/upload-artifact@v4
         with:
