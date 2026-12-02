@@ -34,9 +34,9 @@ PY
 while read -r name port; do
     "$node" "$run_dir/$name.json" serve >"$run_dir/$name.log" 2>&1 &
     pids["$name"]=$!
-done < <(for name in a b c d e; do make_config "$name"; done)
+done < <(for name in a b c d e f g h; do make_config "$name"; done)
 
-for name in a b c d e; do
+for name in a b c d e f g h; do
     for ((attempt=0; attempt<80; attempt++)); do
         if grep -q 'listening on' "$run_dir/$name.log"; then break; fi
         if ! kill -0 "${pids[$name]}" 2>/dev/null; then
@@ -52,7 +52,8 @@ python3 - "$run_dir" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1]).resolve()
 route = {"relays": [str(root / f"{name}.json") for name in "bcd"],
-         "destination": str(root / "e.json"), "ttl_seconds": 300}
+         "destination": str(root / "e.json"), "ttl_seconds": 300,
+         "fallback_relays": [str(root / f"{name}.json") for name in "fgh"]}
 (root / "route.json").write_text(json.dumps(route), encoding="utf-8")
 PY
 
@@ -72,5 +73,46 @@ for name in b c d; do
         exit 1
     fi
 done
-echo "Tunnel demo passed: build, end-to-end encrypted data, three relays, destination ACK"
+close_output=$("$node" "$run_dir/a.json" tunnel-close "$run_dir/b.json" "$tunnel_id")
+printf '%s\n' "$close_output" | tee "$run_dir/close.log"
+grep -Eq "tunnel_id=$tunnel_id state=closed" "$run_dir/close.log"
+for name in b c d e; do grep -q 'received TUNNEL_CLOSE' "$run_dir/$name.log"; done
+python3 - "$run_dir/route.json" "$run_dir/route-no-fallback.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    route = json.load(source)
+route.pop("fallback_relays", None)
+with open(sys.argv[2], "w", encoding="utf-8") as target:
+    json.dump(route, target)
+PY
+if "$node" "$run_dir/a.json" tunnel-send "$run_dir/route-no-fallback.json" "$tunnel_id" "after close" >"$run_dir/after-close.log" 2>&1; then
+    echo "closed tunnel accepted another message" >&2
+    exit 1
+fi
+
+recovery_build=$("$node" "$run_dir/a.json" build-tunnel "$run_dir/route.json")
+recovery_tunnel=$(sed -nE 's/^tunnel_id=([0-9a-f-]{36}).*/\1/p' <<<"$recovery_build")
+[[ -n "$recovery_tunnel" ]]
+kill "${pids[b]}" 2>/dev/null || true
+wait "${pids[b]}" 2>/dev/null || true
+unset 'pids[b]'
+recovery_output=$("$node" "$run_dir/a.json" tunnel-send "$run_dir/route.json" "$recovery_tunnel" "recovered through relays")
+printf '%s\n' "$recovery_output" | tee "$run_dir/recovery.log"
+grep -Eq 'delivered=true .*recovered=true' "$run_dir/recovery.log"
+recovered_tunnel=$(sed -nE 's/.* recovered=true old_tunnel=[0-9a-f-]{36} tunnel_id=([0-9a-f-]{36}) route=.*/\1/p' "$run_dir/recovery.log")
+recovered_route=$(sed -nE 's/.* recovered=true old_tunnel=[0-9a-f-]{36} tunnel_id=[0-9a-f-]{36} route=(.*)/\1/p' "$run_dir/recovery.log")
+[[ -n "$recovered_tunnel" && -f "$recovered_route" ]]
+for name in f g h; do grep -q 'received TUNNEL_BUILD' "$run_dir/$name.log"; grep -q 'received TUNNEL_DATA' "$run_dir/$name.log"; done
+grep -q 'application_message id=.*text="recovered through relays"' "$run_dir/e.log"
+[[ $(grep -c 'text="recovered through relays"' "$run_dir/e.log") -eq 1 ]]
+for name in f g h; do
+    if grep -q 'recovered through relays' "$run_dir/$name.log"; then
+        echo "fallback relay $name saw end-to-end plaintext" >&2
+        exit 1
+    fi
+done
+recovered_close=$("$node" "$run_dir/a.json" tunnel-close "$run_dir/f.json" "$recovered_tunnel")
+grep -Eq "tunnel_id=$recovered_tunnel state=closed" <<<"$recovered_close"
+for name in f g h e; do grep -q 'received TUNNEL_CLOSE' "$run_dir/$name.log"; done
+echo "Tunnel demo passed: encrypted delivery, network close, relay failure, automatic rebuild, and resumed delivery"
 echo "Logs: $run_dir"
