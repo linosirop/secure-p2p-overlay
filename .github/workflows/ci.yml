@@ -58,6 +58,13 @@ jobs:
             bash scripts/tunnel_demo.sh build/overlay_node > results/failure-series/relay-${trial}.log
           done
           test "$(grep -l 'relay failure, automatic rebuild' results/failure-series/relay-*.log | wc -l)" -eq 5
+      - name: Run five keeper failure trials
+        run: |
+          mkdir -p results/failure-series
+          for trial in 1 2 3 4 5; do
+            bash scripts/dht_demo.sh build/overlay_node > results/failure-series/keeper-${trial}.log
+          done
+          test "$(grep -l 'FIND_VALUE after keeper failure' results/failure-series/keeper-*.log | wc -l)" -eq 5
       - name: Upload extended and failure data
         uses: actions/upload-artifact@v4
         with:
@@ -66,3 +73,4 @@ jobs:
             results/scale-20-${{ github.sha }}
             results/failure-series
           if-no-files-found: error
+
