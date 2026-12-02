@@ -9,7 +9,7 @@
 | XOR k-bucket и поиск | `src/distance.hpp`, `src/routing.*`, `src/node.cpp` | `tests/distance_tests.cpp`, `tests/routing_tests.cpp`, `tests/dht_rpc_tests.cpp` | Частично: рабочие узлы и FIND_NODE есть; ALPHA-параллелизм и многопереходная серия не подтверждены |
 | Подписанные DHT-записи | `src/records.*`, `src/node.cpp` | `tests/records_tests.cpp`, `scripts/dht_demo.sh` | Частично: подпись, TTL и RPC есть; постоянство и отказная серия не готовы |
 | Защищённый канал | `src/security.*` | `tests/security_tests.cpp` | Частично: AKE на OpenSSL-примитивах и защита replay есть; обязательный TLS 1.3 из ТЗ не внедрён |
-| Построение/доставка через три ретранслятора | `src/tunnel.*`, `src/node.cpp` | `tests/tunnel_tests.cpp`, `scripts/tunnel_demo.sh`, CI `tunnel_build_demo` | Частично: построение, AEAD и ACK проходят CI; сетевое закрытие и автоматическое восстановление не готовы |
+| Построение/доставка/закрытие через три ретранслятора | `src/tunnel.*`, `src/node.cpp` | `tests/tunnel_tests.cpp`, `scripts/tunnel_demo.sh`, CI `tunnel_build_demo` | Частично: построение и доставка проходят CI; автоматическое восстановление и проверка закрытия в сетевом CI ещё не готовы |
 | Передача файлов | — | — | Не выполнено |
 | Стенд N=20–21 и bootstrap-схемы | — | — | Не выполнено |
 | Плановые серии и сырые данные | `docs/EXPERIMENT_PLAN.md`, `scripts/analyze_experiment.py` | пользовательский прогон после готовности стенда | Не выполнено: фактических CSV/JSON результатов нет |
