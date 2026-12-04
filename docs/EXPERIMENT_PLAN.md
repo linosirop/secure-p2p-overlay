@@ -2,7 +2,7 @@
 
 ## Цель и ограничения
 
-Скрипт `scripts/run_scale_experiment.py` запускает отдельные процессы 12 узлов на loopback для `star` и `ring`, измеряет начальные lookup-присоединения и выполняет 30 поисков случайных NodeID за повтор. Параметр `--repetitions 5` создаёт пять независимых наборов конфигураций, seed и сырых CSV. Цели генерирует только контроллер, они не совпадают с NodeID узлов и не передаются в их конфигурации. CI run #74 сохранил пять повторов и по 150 lookup на каждую схему. Отказные серии хранителей/ретрансляторов и доставки сообщений выполняются отдельно.
+Скрипт `scripts/run_scale_experiment.py` запускает отдельные процессы 12 узлов на loopback для `star` и `ring`, измеряет начальные lookup-присоединения и выполняет 30 поисков случайных NodeID за повтор. Параметр `--repetitions 5` создаёт пять независимых наборов конфигураций, seed и сырых CSV. Цели генерирует только контроллер, они не совпадают с NodeID узлов и не передаются в их конфигурации. Каждый узел сохраняет `state_dir/routing-state.json` со всеми 256 bucket, а контроллер проверяет, что не менее 80% таблиц содержат меньше `N-1` контактов. Отдельный `scripts/dht_demo.sh` проверяет отказ выбранной реплики, отказ bootstrap-узла и продолжение `FIND_NODE`/`FIND_VALUE`; `scripts/dht_candidate_failure_demo.sh` проверяет удаление недоступного кандидата.
 
 ## Факторы и отклики
 
@@ -12,7 +12,7 @@
 | Lookup | цель, не известная инициатору | схема, размер сети, тайм-ауты | успех, RPC, итерации, длительность | 30 поисков на схему |
 | Хранитель | момент остановки одного из трёх хранителей | запись и маршрут публикации | успешное чтение, время восстановления | 5 отказов |
 | Ретранслятор | позиция остановленного хопа | число хопов и сообщение | обнаружение отказа, перестроение, доставка | 5 отказов |
-| Сообщение | размер сообщения | маршрут и состояние сессии | задержка, goodput, результат ACK | 30 доставок |
+| Сообщение | размер сообщения | маршрут и состояние сессии | задержка, размер, результат ACK | 30 доставок |
 
 Операционная сходимость определяется по ТЗ: два последовательных контрольных раунда имеют не менее 95% успешных поисков, а суммарное число контактов меняется не более чем на 10% за указанное окно. Контрольный оркестратор хранит список узлов; он не передаёт этот список рабочим узлам и исключает тестовые цели из таблицы инициатора перед lookup.
 
@@ -20,7 +20,7 @@
 
 Один каталог прогона содержит `manifest.json`, исходный `observations.csv`, `lookup-traces.jsonl`, конфигурации, логи процессов и результаты анализа. Не редактируйте исходный CSV после измерений. Каждая строка имеет `trial_id,scenario,metric,value,unit,timestamp_utc`; неудачная операция сохраняется как строка с `metric=success` и `value=0`, а не удаляется.
 
-Manifest должен включать `commit`, `config_sha256`, `seed`, `started_at_utc`, `clock`, `N`, `k`, `alpha`, `R`, `timeouts`, `bootstrap_scheme`, `underlay` и версии инструментов. Для каждой конфигурации изменяется ровно один фактор.
+Manifest должен включать `commit`, `config_sha256`, `seed`, `started_at_utc`, `clock`, `N`, `k`, `alpha`, `R`, `timeouts`, `bootstrap_scheme`, `underlay` и версии инструментов. Для каждого узла масштабного прогона рядом с журналом сохраняется снимок bucket. Для каждой конфигурации изменяется ровно один фактор.
 
 Запуск двух топологий и анализ выполняются из корня:
 
@@ -28,6 +28,8 @@ Manifest должен включать `commit`, `config_sha256`, `seed`, `start
 python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 12 --lookups 30
 python3 scripts/analyze_experiment.py results/scale-YYYYMMDDTHHMMSSZ/star/manifest.json results/scale-YYYYMMDDTHHMMSSZ/star/observations.csv
 python3 scripts/analyze_experiment.py results/scale-YYYYMMDDTHHMMSSZ/ring/manifest.json results/scale-YYYYMMDDTHHMMSSZ/ring/observations.csv
+python3 scripts/message_experiment.py --node build/overlay_node --messages 30 --output results/messages-YYYYMMDDTHHMMSSZ
+python3 scripts/analyze_experiment.py results/messages-YYYYMMDDTHHMMSSZ/manifest.json results/messages-YYYYMMDDTHHMMSSZ/observations.csv
 ```
 
 Скрипт пишет `summary.csv`, `summary.json` и SVG-графики в соседний каталог `analysis/`. Для каждой группы приводятся объём выборки, минимум, максимум, медиана и среднее. p95 считается только при `n >= 20`; p99 скрипт не выводит. Если в сырых данных недостаточно строк для требуемого объёма, сводка показывает фактическое `n`, не подменяя его целевым числом.

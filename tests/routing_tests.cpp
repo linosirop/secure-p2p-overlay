@@ -47,6 +47,9 @@ int main() {
               "unresponsive LRU contact was not replaced");
         check(dead.probed && dead.probed->id == second.id, "replacement probed wrong contact");
         check(table.size() == 2, "replacement changed table size");
+        const auto snapshot = table.bucket_snapshot();
+        check(snapshot.size() == RoutingTable::bucket_count, "bucket snapshot has wrong size");
+        check(snapshot[255].size() == 2, "bucket snapshot lost contacts");
         check(table.remove(fourth.id), "replacement contact could not be removed");
         check(!table.remove(fourth.id), "unknown contact was removed twice");
 

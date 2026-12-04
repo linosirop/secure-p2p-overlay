@@ -70,6 +70,15 @@ std::vector<Contact> RoutingTable::contacts() const {
     return result;
 }
 
+std::vector<std::vector<Contact>> RoutingTable::bucket_snapshot() const {
+    std::vector<std::vector<Contact>> result;
+    result.reserve(bucket_count);
+    for (const auto& bucket : buckets_) {
+        result.emplace_back(bucket.begin(), bucket.end());
+    }
+    return result;
+}
+
 bool RoutingTable::remove(const NodeId& id) {
     const auto index = bucket_index(local_id_, id);
     if (!index) {

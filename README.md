@@ -18,6 +18,7 @@ cmake --build build -j2
 ctest --test-dir build --output-on-failure
 bash scripts/demo.sh
 bash scripts/dht_demo.sh
+bash scripts/dht_candidate_failure_demo.sh
 bash scripts/tunnel_demo.sh
 ```
 
@@ -61,5 +62,5 @@ build/overlay_node configs/node-b.json ping 19001 'Проверка TCP'
 - [Черновик пояснительной записки](docs/REPORT_DRAFT.md)
 - [План презентации](docs/PRESENTATION_OUTLINE.md)
 
-Скрипт `scripts/run_scale_experiment.py` запускает 12 локальных узлов с топологиями `star` и `ring`, выполняет 30 случайных lookup за повтор и поддерживает пять независимых повторов. CI сохраняет сырые измерения, манифесты и сводки в артефакте Actions для каждого коммита. В успешном запуске №74 получено по 150 lookup на каждую схему, все операции завершились успешно и использовали несколько RPC. Отказные серии хранителя и ретранслятора, 30 сообщений и файловая передача требуют отдельных прогонов. Обработчик `scripts/analyze_experiment.py` строит таблицы и SVG из неизменённых CSV.
+Скрипт `scripts/run_scale_experiment.py` запускает 12 локальных узлов с топологиями `star` и `ring`, выполняет 30 случайных lookup за повтор и поддерживает пять независимых повторов. Каждый узел сохраняет полный снимок 256 bucket, а контроллер проверяет условие невырожденности DHT. `scripts/dht_demo.sh` проверяет три реплики, отказ выбранного хранителя, отказ bootstrap-узла и продолжение поиска. `scripts/dht_candidate_failure_demo.sh` отдельно проверяет удаление недоступного кандидата lookup. `scripts/message_experiment.py` выполняет не менее 30 сквозных доставок через туннель и сохраняет сырые метрики. CI сохраняет сырые измерения, манифесты и сводки в артефактах Actions для каждого коммита. Обработчик `scripts/analyze_experiment.py` строит таблицы и SVG из неизменённых CSV.
 

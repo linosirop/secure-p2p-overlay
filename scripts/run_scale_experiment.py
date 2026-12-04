@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run reproducible 12-node star/ring DHT lookup trials and save raw data."""
+"""Run reproducible star/ring DHT lookup trials and save raw data."""
 
 from __future__ import annotations
 
@@ -70,6 +70,27 @@ def version_line(command: str) -> str:
     return result.stdout.splitlines()[0] if result.stdout.splitlines() else "unavailable"
 
 
+def load_routing_snapshots(config_paths: list[Path], nodes: int) -> list[dict]:
+    snapshots = []
+    for config_path in config_paths:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        snapshot_path = Path(config["state_dir"]) / "routing-state.json"
+        if not snapshot_path.is_file():
+            raise RuntimeError(f"routing snapshot missing: {snapshot_path}")
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        buckets = snapshot.get("buckets")
+        if not isinstance(buckets, list) or len(buckets) != 256:
+            raise RuntimeError(f"invalid routing snapshot: {snapshot_path}")
+        total = snapshot.get("total_contacts")
+        if not isinstance(total, int) or total < 0 or total > nodes - 1:
+            raise RuntimeError(f"routing table is not bounded for {snapshot_path}: {total}")
+        snapshots.append(snapshot)
+    eligible = sum(snapshot["total_contacts"] < nodes - 1 for snapshot in snapshots)
+    if eligible < (nodes * 4 + 4) // 5:
+        raise RuntimeError("fewer than 80% of routing tables satisfy the non-degeneracy bound")
+    return snapshots
+
+
 def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                  nodes: int, lookups: int, seed: int) -> None:
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -112,6 +133,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                   "cxx": version_line("c++"), "node_binary": str(node),
                   "node_binary_sha256": hashlib.sha256(node.read_bytes()).hexdigest()},
         "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+        "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     processes: list[subprocess.Popen[bytes]] = []
@@ -144,10 +166,16 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 started = time.perf_counter()
                 result = run_cli(node, config_paths[index], "find-node", str(ports[bootstrap]), identities[index])
                 elapsed_ms = (time.perf_counter() - started) * 1000
-                success = result.returncode == 0 and bool(re.search(r"rpc_count=\d+", result.stdout))
+                match = re.search(r"rpc_count=(\d+) iterations=(\d+) contacts=(\d+) found=(true|false)", result.stdout)
+                success = result.returncode == 0 and match is not None
                 trial = f"seed-{seed}-join-{index:02d}"
                 append_observation(writer, trial, f"join_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"join_{scheme}", "duration", elapsed_ms, "ms")
+                if match:
+                    append_observation(writer, trial, f"join_{scheme}", "rpc_count", int(match.group(1)), "rpc")
+                    append_observation(writer, trial, f"join_{scheme}", "iterations", int(match.group(2)), "round")
+                    append_observation(writer, trial, f"join_{scheme}", "contacts", int(match.group(3)), "contacts")
+                    append_observation(writer, trial, f"join_{scheme}", "found", int(match.group(4) == "true"), "bool")
                 traces.write(json.dumps({"trial_id": trial, "bootstrap_index": bootstrap,
                     "node_index": index, "target_node_id": identities[index], "returncode": result.returncode,
                     "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
@@ -161,19 +189,34 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 started = time.perf_counter()
                 result = run_cli(node, config_paths[initiator], "find-node", str(ports[bootstrap]), target)
                 elapsed_ms = (time.perf_counter() - started) * 1000
-                match = re.search(r"lookup target=[0-9a-f]{64} rpc_count=(\d+) contacts=(\d+)(?: found=(true|false))?", result.stdout)
+                match = re.search(
+                    r"lookup target=[0-9a-f]{64} rpc_count=(\d+) iterations=(\d+) "
+                    r"contacts=(\d+) found=(true|false)", result.stdout)
                 rpc_count = int(match.group(1)) if match else 0
-                contacts = int(match.group(2)) if match else 0
+                iterations = int(match.group(2)) if match else 0
+                contacts = int(match.group(3)) if match else 0
+                found = match.group(4) == "true" if match else False
                 success = result.returncode == 0 and contacts > 0
                 trial = f"seed-{seed}-lookup-{lookup_index:03d}"
                 append_observation(writer, trial, f"lookup_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"lookup_{scheme}", "rpc_count", rpc_count, "rpc")
+                append_observation(writer, trial, f"lookup_{scheme}", "iterations", iterations, "round")
+                append_observation(writer, trial, f"lookup_{scheme}", "contacts", contacts, "contacts")
+                append_observation(writer, trial, f"lookup_{scheme}", "found", int(found), "bool")
                 append_observation(writer, trial, f"lookup_{scheme}", "duration", elapsed_ms, "ms")
                 append_observation(writer, trial, f"lookup_{scheme}", "multi_hop", int(rpc_count > 1), "bool")
                 traces.write(json.dumps({"trial_id": trial, "initiator_index": initiator,
                     "bootstrap_index": bootstrap, "target_node_id": target, "returncode": result.returncode,
                     "rpc_count": rpc_count, "contacts": contacts, "elapsed_ms": elapsed_ms,
+                    "iterations": iterations, "found": found,
                     "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
+            snapshots = load_routing_snapshots(config_paths, nodes)
+            snapshot_trial = f"seed-{seed}-routing"
+            for snapshot in snapshots:
+                append_observation(writer, snapshot_trial, f"routing_{scheme}",
+                                   "contacts", snapshot["total_contacts"], "contacts")
+            (run_dir / "routing-snapshots.json").write_text(
+                json.dumps(snapshots, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"{scheme}: {nodes} nodes, {lookups} random-target lookups; data: {run_dir}")
     finally:
         for process in reversed(processes):

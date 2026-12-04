@@ -19,6 +19,7 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 bash scripts/demo.sh
 bash scripts/dht_demo.sh
+bash scripts/dht_candidate_failure_demo.sh
 bash scripts/tunnel_demo.sh
 ```
 
@@ -59,5 +60,5 @@ overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID
 
 Каждый JSON в `configs/` задаёт адрес, порт, тайм-аут, максимальный размер кадра, лимит соединений и каталог состояния. Не используйте один `state_dir` для разных логических узлов. Сценарии помещают журналы и промежуточные файлы в новый каталог `results/<scenario>.*`.
 
-Принятые адресатом сообщения сохраняются в `message-history.jsonl` в `state_dir`; история также восстанавливает часовой кэш дедупликации после перезапуска. Передача файлов, постоянное DHT-хранилище и требуемые экспериментальные серии пока не реализованы. Lookup отправляет до `ALPHA` запросов параллельно. Актуальная таблица статуса дана в `docs/TRACEABILITY.md`.
+Принятые адресатом сообщения сохраняются в `message-history.jsonl` в `state_dir`; история также восстанавливает часовой кэш дедупликации после перезапуска. Передача файлов и постоянное DHT-хранилище относятся к расширениям, которые в текущей версии не входят в базовый сценарий. Lookup отправляет до `ALPHA` запросов параллельно и сохраняет число раундов в экспериментальных данных. `scripts/message_experiment.py` выполняет 30 сквозных доставок, а `scripts/run_scale_experiment.py` сохраняет снимки bucket и проверяет невырожденность DHT. Актуальная таблица статуса дана в `docs/TRACEABILITY.md`.
 

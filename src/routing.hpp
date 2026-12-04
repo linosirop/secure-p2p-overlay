@@ -45,6 +45,7 @@ public:
     InsertResult insert(Contact contact, const Probe& probe_oldest = {});
     std::vector<Contact> closest(const NodeId& target, std::size_t count) const;
     std::vector<Contact> contacts() const;
+    std::vector<std::vector<Contact>> bucket_snapshot() const;
     bool remove(const NodeId& id);
     std::size_t size() const noexcept { return size_; }
     std::size_t bucket_size(const NodeId& id) const;

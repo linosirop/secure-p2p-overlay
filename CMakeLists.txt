@@ -63,6 +63,10 @@ if(BUILD_TESTING)
     add_test(NAME dht_demo COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/dht_demo.sh"
              "$<TARGET_FILE:overlay_node>")
     set_tests_properties(dht_demo PROPERTIES TIMEOUT 60)
+    add_test(NAME dht_candidate_failure_demo
+             COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/dht_candidate_failure_demo.sh"
+             "$<TARGET_FILE:overlay_node>")
+    set_tests_properties(dht_candidate_failure_demo PROPERTIES TIMEOUT 60)
     add_test(NAME tunnel_build_demo COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tunnel_demo.sh"
              "$<TARGET_FILE:overlay_node>")
     set_tests_properties(tunnel_build_demo PROPERTIES TIMEOUT 45)

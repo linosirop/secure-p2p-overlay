@@ -64,7 +64,11 @@ jobs:
           for trial in 1 2 3 4 5; do
             bash scripts/dht_demo.sh build/overlay_node > results/failure-series/keeper-${trial}.log
           done
-          test "$(grep -l 'FIND_VALUE after bootstrap failure' results/failure-series/keeper-*.log | wc -l)" -eq 5
+          test "$(grep -l 'FIND_VALUE after keeper failure' results/failure-series/keeper-*.log | wc -l)" -eq 5
+      - name: Run thirty message delivery experiment
+        run: |
+          python3 scripts/message_experiment.py --node build/overlay_node --messages 30 --output results/messages-${{ github.sha }}
+          python3 scripts/analyze_experiment.py results/messages-${{ github.sha }}/manifest.json results/messages-${{ github.sha }}/observations.csv
       - name: Upload extended and failure data
         uses: actions/upload-artifact@v4
         with:
@@ -72,5 +76,6 @@ jobs:
           path: |
             results/scale-20-${{ github.sha }}
             results/failure-series
+            results/messages-${{ github.sha }}
           if-no-files-found: error
 

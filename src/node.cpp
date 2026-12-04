@@ -42,7 +42,8 @@ struct NodeState {
         : identity(Identity::load_or_create(config.state_dir)),
           routing(identity.node_id(), config.bucket_size),
           self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port},
-          message_history_path(std::filesystem::path(config.state_dir) / "message-history.jsonl") {
+          message_history_path(std::filesystem::path(config.state_dir) / "message-history.jsonl"),
+          routing_snapshot_path(std::filesystem::path(config.state_dir) / "routing-state.json") {
         std::filesystem::create_directories(config.state_dir);
         std::ifstream history(message_history_path);
         std::string line;
@@ -75,6 +76,7 @@ struct NodeState {
     std::mutex delivered_mutex;
     std::map<std::pair<NodeId, RequestId>, std::uint64_t> delivered_messages;
     std::filesystem::path message_history_path;
+    std::filesystem::path routing_snapshot_path;
 };
 
 std::uint64_t current_seconds() {
@@ -145,6 +147,79 @@ void log_frame(const char* action, const Frame& frame) {
                                << " id=" << id_string(frame.id) << '\n' << std::flush;
 }
 
+bool probe_contact(const Config& config, const Contact& contact) {
+    try {
+        boost::asio::io_context context;
+        tcp::socket socket(context);
+        connect(socket, {boost::asio::ip::make_address(contact.host), contact.port}, config.timeout);
+        const auto identity = Identity::load_or_create(config.state_dir);
+        auto session = client_handshake(socket, identity, config.version, config.limit,
+                                        config.timeout, contact.id);
+        const auto uuid = boost::uuids::random_generator{}();
+        RequestId id{};
+        std::copy(uuid.begin(), uuid.end(), id.begin());
+        Frame request{Kind::ping, id, encode_text("routing-probe")};
+        send(socket, protect_frame(request, session), config.version, config.limit, config.timeout);
+        auto response = receive(socket, config.version, config.limit, config.timeout);
+        if (response) *response = unprotect_frame(std::move(*response), session);
+        verify_reply(request, response);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+void write_routing_snapshot(const std::shared_ptr<NodeState>& state) {
+    nlohmann::json snapshot{{"node_id", node_id_hex(state->self.id)},
+                            {"bucket_count", RoutingTable::bucket_count},
+                            {"total_contacts", 0},
+                            {"buckets", nlohmann::json::array()}};
+    {
+        std::lock_guard lock(state->routing_mutex);
+        snapshot["total_contacts"] = state->routing.size();
+        const auto buckets = state->routing.bucket_snapshot();
+        for (std::size_t index = 0; index < buckets.size(); ++index) {
+            nlohmann::json entries = nlohmann::json::array();
+            for (const auto& contact : buckets[index]) {
+                entries.push_back({{"id", node_id_hex(contact.id)},
+                                   {"host", contact.host}, {"port", contact.port}});
+            }
+            snapshot["buckets"].push_back({{"index", index}, {"contacts", std::move(entries)}});
+        }
+    }
+    const auto temporary = state->routing_snapshot_path.string() + ".tmp";
+    {
+        std::ofstream output(temporary, std::ios::trunc);
+        if (!output) return;
+        output << snapshot.dump(2) << '\n';
+        output.flush();
+        if (!output) return;
+    }
+    std::error_code error;
+    std::filesystem::rename(temporary, state->routing_snapshot_path, error);
+    if (error) {
+        std::filesystem::remove(state->routing_snapshot_path, error);
+        std::filesystem::rename(temporary, state->routing_snapshot_path, error);
+    }
+}
+
+void remember_contact(const Config& config, const std::shared_ptr<NodeState>& state,
+                      const Contact& contact) {
+    InsertResult result;
+    {
+        std::lock_guard lock(state->routing_mutex);
+        result = state->routing.insert(contact, [&](const Contact& oldest) {
+            return probe_contact(config, oldest);
+        });
+    }
+    write_routing_snapshot(state);
+    if (result.status == InsertStatus::replaced_unresponsive) {
+        std::osyncstream(std::cout) << "routing replaced unresponsive contact="
+                                    << node_id_hex(result.probed->id) << " with="
+                                    << node_id_hex(contact.id) << '\n' << std::flush;
+    }
+}
+
 Frame tunnel_rpc(const Config& config, const Contact& peer, Frame request,
                  std::optional<NodeId> expected_peer = std::nullopt) {
     boost::asio::io_context context;
@@ -199,8 +274,8 @@ void serve_client(tcp::socket socket, const Config& config,
                 }
                 std::vector<Contact> closest;
                 {
+                    remember_contact(config, state, *request.requester);
                     std::lock_guard lock(state->routing_mutex);
-                    state->routing.insert(*request.requester);
                     closest = state->routing.closest(request.target, config.bucket_size - 1);
                 }
                 std::erase_if(closest, [&](const Contact& contact) {
@@ -232,10 +307,7 @@ void serve_client(tcp::socket socket, const Config& config,
                 if (endpoint_error || request.requester.host != remote.address().to_string()) {
                     throw ProtocolError("FIND_VALUE requester address mismatch");
                 }
-                {
-                    std::lock_guard lock(state->routing_mutex);
-                    state->routing.insert(request.requester);
-                }
+                remember_contact(config, state, request.requester);
                 FindValueResponse response;
                 response.record = state->records.find(request.key, current_seconds());
                 if (!response.record) {
@@ -445,6 +517,7 @@ void serve_client(tcp::socket socket, const Config& config,
 
 void serve(const Config& config) {
     const auto state = std::make_shared<NodeState>(config);
+    write_routing_snapshot(state);
     boost::asio::io_context context;
     tcp::acceptor listener(context);
     listener.open(config.host.is_v4() ? tcp::v4() : tcp::v6());
@@ -604,6 +677,12 @@ void publish_record(const Config& config, unsigned short bootstrap_port,
                 {boost::asio::ip::make_address(contact.host), contact.port}, record, contact.id);
             if (status == RecordStore::StoreStatus::stored ||
                 status == RecordStore::StoreStatus::refreshed) ++acknowledgements;
+            const auto status_text = status == RecordStore::StoreStatus::stored ? "stored" :
+                                     status == RecordStore::StoreStatus::refreshed ? "refreshed" :
+                                     status == RecordStore::StoreStatus::stale_version ? "stale_version" :
+                                     "invalid";
+            std::cout << "replica=" << node_id_hex(contact.id)
+                      << " status=" << status_text << '\n';
         } catch (const std::exception& error) {
             std::osyncstream(std::cerr) << "STORE peer failed: " << error.what() << '\n';
         }
@@ -622,6 +701,7 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
     RoutingTable candidates(identity.node_id(), config.bucket_size);
     std::set<NodeId> queried;
     std::size_t rpc_count = 0;
+    std::size_t iterations = 0;
     const auto ask = [&](const boost::asio::ip::tcp::endpoint& endpoint,
                          std::optional<NodeId> expected_peer = std::nullopt)
         -> std::optional<NodeRecord> {
@@ -642,6 +722,7 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
             if (batch.size() == config.alpha) break;
         }
         if (batch.empty()) break;
+        ++iterations;
         std::vector<std::pair<Contact, std::future<FindValueResponse>>> pending;
         for (const auto& contact : batch) {
             queried.insert(contact.id);
@@ -668,7 +749,8 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
             }
         }
     }
-    std::cout << "record_key=" << node_id_hex(key) << " found=false rpc_count=" << rpc_count << '\n';
+    std::cout << "record_key=" << node_id_hex(key) << " found=false rpc_count=" << rpc_count
+              << " iterations=" << iterations << '\n';
 }
 
 void lookup_node(const Config& config, unsigned short bootstrap_port, const NodeId& target) {
@@ -677,6 +759,7 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
     RoutingTable candidates(identity.node_id(), config.bucket_size);
     std::set<NodeId> queried;
     std::size_t rpc_count = 0;
+    std::size_t iterations = 0;
     const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint,
                            std::optional<NodeId> expected_peer = std::nullopt) {
         const auto contacts = find_node_rpc(config, self, endpoint, target, expected_peer);
@@ -692,6 +775,7 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
             if (batch.size() == config.alpha) break;
         }
         if (batch.empty()) break;
+        ++iterations;
         std::vector<std::pair<Contact, std::future<std::vector<Contact>>>> pending;
         for (const auto& contact : batch) {
             queried.insert(contact.id);
@@ -715,7 +799,8 @@ void lookup_node(const Config& config, unsigned short bootstrap_port, const Node
     const bool found_target = std::any_of(nearest.begin(), nearest.end(),
         [&](const Contact& contact) { return contact.id == target; });
     std::cout << "lookup target=" << node_id_hex(target) << " rpc_count=" << rpc_count
-              << " contacts=" << nearest.size() << " found=" << (found_target ? "true" : "false") << '\n';
+              << " iterations=" << iterations << " contacts=" << nearest.size()
+              << " found=" << (found_target ? "true" : "false") << '\n';
     for (const auto& contact : nearest) {
         std::cout << "contact=" << node_id_hex(contact.id) << " endpoint="
                   << contact.host << ':' << contact.port << '\n';
