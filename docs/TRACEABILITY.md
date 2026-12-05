@@ -24,7 +24,7 @@
 | Масштаб N=12, star/ring, 5×30 lookup | `scripts/run_scale_experiment.py` | Снимки bucket, CSV, traces и manifest в CI artifact | Выполнено после CI-прогона |
 | Ограниченный underlay, netem, tree/multi-seed | — | — | Не выполнено, дополнительные сценарии |
 | Пользовательская документация | `README.md`, `USERGUIDE.md`, `ARCHITECTURE.md`, `PROTOCOL.md` | Чистая сборка и команды запуска в CI | Выполнено после CI-прогона |
-| Пояснительная записка и защита | `docs/REPORT_DRAFT.md`, `docs/PRESENTATION_OUTLINE.md` | Версия отчёта и 12-слайдовый материал привязаны к коммиту d893165; требуется оформление под шаблон вуза | Частично выполнено |
+| Пояснительная записка и защита | `docs/REPORT_DRAFT.md`, `docs/PRESENTATION_OUTLINE.md` | Версия отчёта и 12-слайдовый материал привязаны к коммиту 919ba41; требуется оформление под шаблон вуза | Частично выполнено |
 
 ## Границы текущей версии
 
