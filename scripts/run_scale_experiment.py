@@ -10,6 +10,7 @@ import json
 import os
 import random
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -265,7 +266,17 @@ def main() -> int:
         for repetition in range(args.repetitions):
             seed = args.seed + repetition
             trial_dir = scheme_dir / f"trial-{repetition + 1:02d}"
-            run_topology(node, base_config, trial_dir, scheme, args.nodes, args.lookups, seed)
+            for attempt in range(3):
+                try:
+                    run_topology(node, base_config, trial_dir, scheme, args.nodes, args.lookups, seed)
+                    break
+                except (OSError, RuntimeError, TimeoutError):
+                    if attempt == 2:
+                        raise
+                    print(f"retrying {scheme} trial {repetition + 1} after transient startup failure",
+                          file=sys.stderr)
+                    shutil.rmtree(trial_dir, ignore_errors=True)
+                    time.sleep(0.5)
             trial_manifests.append(json.loads((trial_dir / "manifest.json").read_text(encoding="utf-8")))
             with (trial_dir / "observations.csv").open(newline="", encoding="utf-8") as source:
                 combined_rows.extend(csv.DictReader(source))
@@ -291,4 +302,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
