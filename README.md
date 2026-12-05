@@ -20,6 +20,7 @@ bash scripts/demo.sh
 bash scripts/dht_demo.sh
 bash scripts/dht_candidate_failure_demo.sh
 bash scripts/tunnel_demo.sh
+bash scripts/capture_tunnel_evidence.sh build/overlay_node results/tunnel-evidence
 ```
 
 Сценарий запускает принимающий узел на `127.0.0.1:19001`, дожидается его готовности и запускает второй процесс. Операционная система выделяет второму процессу исходящий порт. Журналы сохраняются в отдельном каталоге `results/stage1.*`. В журналах совпадают идентификаторы PING и PONG, а клиент выводит текст «Проверка TCP».
@@ -59,8 +60,8 @@ build/overlay_node configs/node-b.json ping 19001 'Проверка TCP'
 - [Руководство пользователя](USERGUIDE.md)
 - [План эксперимента и формат результатов](docs/EXPERIMENT_PLAN.md)
 - [Матрица требований и подтверждений](docs/TRACEABILITY.md)
-- [Черновик пояснительной записки](docs/REPORT_DRAFT.md)
-- [План презентации](docs/PRESENTATION_OUTLINE.md)
+- [Пояснительная записка](docs/REPORT_DRAFT.md)
+- [Материалы презентации](docs/PRESENTATION_OUTLINE.md)
 
-Скрипт `scripts/run_scale_experiment.py` запускает 12 локальных узлов с топологиями `star` и `ring`, выполняет 30 случайных lookup за повтор и поддерживает пять независимых повторов. Каждый узел сохраняет полный снимок 256 bucket, а контроллер проверяет условие невырожденности DHT. `scripts/dht_demo.sh` проверяет три реплики, отказ выбранного хранителя, отказ bootstrap-узла и продолжение поиска. `scripts/dht_candidate_failure_demo.sh` отдельно проверяет удаление недоступного кандидата lookup. `scripts/message_experiment.py` выполняет не менее 30 сквозных доставок через туннель и сохраняет сырые метрики. CI сохраняет сырые измерения, манифесты и сводки в артефактах Actions для каждого коммита. Обработчик `scripts/analyze_experiment.py` строит таблицы и SVG из неизменённых CSV.
+Скрипт `scripts/run_scale_experiment.py` запускает 12 локальных узлов с топологиями `star` и `ring`, выполняет 30 случайных lookup за повтор и поддерживает пять независимых повторов. Каждый узел сохраняет полный снимок 256 bucket, а контроллер проверяет условие невырожденности DHT. `scripts/dht_demo.sh` проверяет три реплики, отказ выбранного хранителя, отказ bootstrap-узла и продолжение поиска. `scripts/dht_candidate_failure_demo.sh` отдельно проверяет удаление недоступного кандидата lookup. `scripts/message_experiment.py` выполняет не менее 30 сквозных доставок через туннель и сохраняет сырые метрики. `scripts/capture_tunnel_evidence.sh` записывает loopback pcap и проверяет отсутствие открытого текста прикладного сообщения. CI сохраняет сырые измерения, манифесты и сводки в артефактах Actions для каждого коммита. Обработчик `scripts/analyze_experiment.py` строит таблицы и SVG из неизменённых CSV.
 

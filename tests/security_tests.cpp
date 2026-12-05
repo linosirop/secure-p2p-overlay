@@ -64,6 +64,11 @@ int main() {
         check(client_keys.receive_key == server_keys.send_key,
               "responder send key differs from initiator receive key");
 
+        auto tampered_hello = client_state.hello_payload;
+        tampered_hello.back() ^= 1;
+        expect_rejected([&] { (void)accept_client_hello(server_identity, tampered_hello); },
+                        "tampered handshake ephemeral key was accepted");
+
         Frame request{Kind::app_message, {1, 2, 3}, {'s', 'e', 'c', 'r', 'e', 't'}};
         const auto protected_request = protect_frame(request, client_keys);
         auto opened_request = unprotect_frame(protected_request, server_keys);
@@ -85,6 +90,13 @@ int main() {
         tampered.payload.back() ^= 1;
         expect_rejected([&] { (void)unprotect_frame(tampered, receiver2); },
                         "modified ciphertext passed authentication");
+
+        auto client_state4 = create_client_hello(client_identity);
+        auto server_state4 = accept_client_hello(server_identity, client_state4.hello_payload);
+        (void)finish_client_handshake(client_identity, client_state4,
+            server_state4.response_payload, server_identity.node_id());
+        expect_rejected([&] { (void)unprotect_frame(protected_request, server_state4.session); },
+                        "frame from a completed session was replayed into a new session");
 
         auto server_state3 = accept_client_hello(server_identity, client_state2.hello_payload);
         expect_rejected([&] {

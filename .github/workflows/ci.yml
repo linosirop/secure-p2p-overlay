@@ -19,7 +19,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ libboost-dev nlohmann-json3-dev libssl-dev
+          sudo apt-get install -y cmake g++ libboost-dev nlohmann-json3-dev libssl-dev tcpdump
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -53,6 +53,7 @@ jobs:
           python3 scripts/analyze_experiment.py results/scale-20-${{ github.sha }}/ring/manifest.json results/scale-20-${{ github.sha }}/ring/observations.csv
       - name: Run five relay failure trials
         run: |
+          bash scripts/capture_tunnel_evidence.sh build/overlay_node results/tunnel-evidence
           mkdir -p results/failure-series
           for trial in 1 2 3 4 5; do
             bash scripts/tunnel_demo.sh build/overlay_node > results/failure-series/relay-${trial}.log
@@ -76,6 +77,7 @@ jobs:
           path: |
             results/scale-20-${{ github.sha }}
             results/failure-series
+            results/tunnel-evidence
             results/messages-${{ github.sha }}
           if-no-files-found: error
 

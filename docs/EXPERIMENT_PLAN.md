@@ -18,7 +18,7 @@
 
 ## Машиночитаемые артефакты
 
-Один каталог прогона содержит `manifest.json`, исходный `observations.csv`, `lookup-traces.jsonl`, конфигурации, логи процессов и результаты анализа. Не редактируйте исходный CSV после измерений. Каждая строка имеет `trial_id,scenario,metric,value,unit,timestamp_utc`; неудачная операция сохраняется как строка с `metric=success` и `value=0`, а не удаляется.
+Один каталог прогона содержит `manifest.json`, исходный `observations.csv`, `lookup-traces.jsonl`, конфигурации, логи процессов и результаты анализа. Сценарий `capture_tunnel_evidence.sh` дополнительно сохраняет контрольный `loopback.pcap`. Не редактируйте исходный CSV после измерений. Каждая строка имеет `trial_id,scenario,metric,value,unit,timestamp_utc`; неудачная операция сохраняется как строка с `metric=success` и `value=0`, а не удаляется.
 
 Manifest должен включать `commit`, `config_sha256`, `seed`, `started_at_utc`, `clock`, `N`, `k`, `alpha`, `R`, `timeouts`, `bootstrap_scheme`, `underlay` и версии инструментов. Для каждого узла масштабного прогона рядом с журналом сохраняется снимок bucket. Для каждой конфигурации изменяется ровно один фактор.
 

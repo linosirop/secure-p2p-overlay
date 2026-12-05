@@ -15,15 +15,16 @@
 | Отказ кандидата lookup | `scripts/dht_candidate_failure_demo.sh` | Недоступный контакт удаляется из пула, lookup завершается | Выполнено после CI-прогона |
 | TTL и защита от отката | `src/records.cpp` | `tests/records_tests.cpp` | Выполнено |
 | Republish владельцем | — | — | Не выполнено, расширение требует отдельного фонового цикла |
-| Защищённая сессия продвинутого уровня | `src/security.*` | `tests/security_tests.cpp`, сетевые RPC проходят через AKE | Выполнено для выбранного AKE уровня |
+| Защищённая сессия продвинутого уровня | `src/security.*` | `tests/security_tests.cpp`, сетевые RPC проходят через AKE, проверены подмена handshake, ciphertext и replay между сессиями | Выполнено для выбранного AKE уровня |
 | Туннель и end-to-end доставка | `src/tunnel.*`, `src/node.cpp` | `tests/tunnel_tests.cpp`, `scripts/tunnel_demo.sh`, логи хопов | Выполнено |
 | Восстановление после отказа ретранслятора | `src/node.cpp`, `scripts/tunnel_demo.sh` | Пять CI-прогонов с резервным маршрутом | Выполнено после CI-прогона |
+| Pcap без открытого текста | `scripts/capture_tunnel_evidence.sh` | `loopback.pcap` в CI artifact, автоматический поиск прикладной строки | Выполнено после CI-прогона |
 | 30 передач сообщений | `scripts/message_experiment.py` | `observations.csv`, `traces.jsonl`, `manifest.json`, анализатор | Выполнено после CI-прогона |
 | Передача файлов | — | — | Не выполнено, желательное расширение |
 | Масштаб N=12, star/ring, 5×30 lookup | `scripts/run_scale_experiment.py` | Снимки bucket, CSV, traces и manifest в CI artifact | Выполнено после CI-прогона |
 | Ограниченный underlay, netem, tree/multi-seed | — | — | Не выполнено, дополнительные сценарии |
 | Пользовательская документация | `README.md`, `USERGUIDE.md`, `ARCHITECTURE.md`, `PROTOCOL.md` | Чистая сборка и команды запуска в CI | Выполнено после CI-прогона |
-| Пояснительная записка и защита | `docs/REPORT_DRAFT.md`, `docs/PRESENTATION_OUTLINE.md` | Финальная версия отчёта и репетиция защиты | Требует оформления под шаблон вуза |
+| Пояснительная записка и защита | `docs/REPORT_DRAFT.md`, `docs/PRESENTATION_OUTLINE.md` | Версия отчёта и 12-слайдовый материал привязаны к коммиту d893165; требуется оформление под шаблон вуза | Частично выполнено |
 
 ## Границы текущей версии
 
