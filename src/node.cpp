@@ -567,7 +567,7 @@ std::vector<Contact> find_node_rpc(const Config& config, const Contact& requeste
         throw ProtocolError("invalid FIND_NODE response");
     }
     log_frame("received", *response);
-    return decode_find_node_response(response->payload, config.bucket_size);
+    return decode_find_node_response(response->payload);
 }
 
 RecordStore::StoreStatus store_rpc(const Config& config,
@@ -617,7 +617,7 @@ FindValueResponse find_value_rpc(const Config& config, const Contact& requester,
         throw ProtocolError("invalid FIND_VALUE response");
     }
     log_frame("received", *response);
-    auto result = decode_find_value_response(response->payload, config.bucket_size);
+    auto result = decode_find_value_response(response->payload);
     if (result.record && !verify_node_record(*result.record, current_seconds())) {
         throw ProtocolError("FIND_VALUE returned an invalid or expired record");
     }
