@@ -35,6 +35,7 @@ struct Config {
     std::size_t bucket_size;
     std::size_t alpha;
     std::size_t replication_factor;
+    int record_ttl;
 };
 
 struct NodeState {
@@ -119,7 +120,8 @@ Config load_config(const char* path) {
             json.at("state_dir").get<std::string>(),
             static_cast<std::size_t>(bounded_int(json.at("k_bucket_size"), 4)),
             static_cast<std::size_t>(bounded_int(json.at("alpha"), 16)),
-            static_cast<std::size_t>(bounded_int(json.at("replication_factor"), 3))};
+            static_cast<std::size_t>(bounded_int(json.at("replication_factor"), 3)),
+            json.contains("record_ttl_seconds") ? bounded_int(json.at("record_ttl_seconds"), 300) : 180};
 }
 
 std::string id_string(const RequestId& id) {
@@ -666,7 +668,7 @@ void publish_record(const Config& config, unsigned short bootstrap_port,
     const auto identity = Identity::load_or_create(config.state_dir);
     const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
     const auto record = make_node_record(identity, {{self.host, self.port}}, current_seconds(),
-                                         std::chrono::seconds{180}, std::move(alias));
+                                         std::chrono::seconds{config.record_ttl}, std::move(alias));
     const auto contacts = discover_for_key(config, self, bootstrap_port, record.key());
     const auto count = std::min(config.replication_factor, contacts.size());
     std::size_t acknowledgements = 0;
@@ -865,8 +867,8 @@ std::uint32_t route_ttl(const RouteJson& json) {
 
 TunnelRoute make_tunnel_route(const Config& config, const RouteJson& json,
                               const std::vector<std::string>& relay_config_paths) {
-    if (relay_config_paths.size() != 3) {
-        throw std::runtime_error("a tunnel route requires exactly three relays");
+    if (relay_config_paths.size() < 3 || relay_config_paths.size() > 16) {
+        throw std::runtime_error("a tunnel route requires 3 to 16 relays");
     }
     const auto identity = Identity::load_or_create(config.state_dir);
     TunnelRoute route;
@@ -914,14 +916,14 @@ void build_tunnel(const Config& config, const char* route_path) {
     }
     if (ttl == 0) throw std::runtime_error("invalid route TTL");
     const auto route = make_tunnel_route(config, json,
-        std::vector<std::string>(primary.begin(), primary.begin() + 3));
+        primary);
     open_tunnel(config, route);
     std::cout << "tunnel_id=" << tunnel_id_string(route.id) << " state=active relays="
               << route.relays.size() << "\n";
 }
 
 void send_tunnel_message(const Config& config, const char* route_path,
-                         const char* tunnel_id_text, const char* text) {
+                         const char* tunnel_id_text, const char* text, const char* retry_id) {
     std::ifstream input(route_path);
     if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
     const auto json = nlohmann::json::parse(input);
@@ -932,7 +934,7 @@ void send_tunnel_message(const Config& config, const char* route_path,
         throw std::runtime_error("route file has unexpected fields");
     }
     auto route = make_tunnel_route(config, json,
-        std::vector<std::string>(primary_paths.begin(), primary_paths.begin() + 3));
+        primary_paths);
     try {
         const auto uuid = boost::uuids::string_generator{}(tunnel_id_text);
         std::copy(uuid.begin(), uuid.end(), route.id.begin());
@@ -941,7 +943,8 @@ void send_tunnel_message(const Config& config, const char* route_path,
     }
 
     const std::string message_text(text);
-    const auto uuid = boost::uuids::random_generator{}();
+    const auto uuid = retry_id ? boost::uuids::string_generator{}(retry_id)
+                               : boost::uuids::random_generator{}();
     RequestId message_id{};
     std::copy(uuid.begin(), uuid.end(), message_id.begin());
     const auto send_on_route = [&](const TunnelRoute& selected) {
@@ -977,10 +980,10 @@ void send_tunnel_message(const Config& config, const char* route_path,
     }
 
     auto replacement = make_tunnel_route(config, json,
-        std::vector<std::string>(fallback_paths.begin(), fallback_paths.begin() + 3));
+        fallback_paths);
     open_tunnel(config, replacement);
-    RouteJson recovered = {{"relays", std::vector<std::string>(fallback_paths.begin(), fallback_paths.begin() + 3)},
-                           {"fallback_relays", std::vector<std::string>(primary_paths.begin(), primary_paths.begin() + 3)},
+    RouteJson recovered = {{"relays", fallback_paths},
+                           {"fallback_relays", primary_paths},
                            {"destination", json["destination"]}, {"ttl_seconds", json["ttl_seconds"]}};
     auto recovered_path = std::filesystem::path(route_path);
     recovered_path.replace_filename(recovered_path.stem().string() + ".recovered.json");
@@ -1062,8 +1065,8 @@ int main(int argc, char** argv) {
             lookup_value(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
         } else if (command == "build-tunnel" && argc == 4) {
             build_tunnel(load_config(argv[1]), argv[3]);
-        } else if (command == "tunnel-send" && argc == 6) {
-            send_tunnel_message(load_config(argv[1]), argv[3], argv[4], argv[5]);
+        } else if (command == "tunnel-send" && (argc == 6 || argc == 7)) {
+            send_tunnel_message(load_config(argv[1]), argv[3], argv[4], argv[5], argc == 7 ? argv[6] : nullptr);
         } else if (command == "tunnel-close" && argc == 5) {
             close_tunnel(load_config(argv[1]), argv[3], argv[4]);
         } else if (command == "message-history" && argc == 3) {

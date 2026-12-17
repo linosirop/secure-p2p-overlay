@@ -2,7 +2,7 @@ name: C++ build and tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, defense-dec17]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -46,6 +46,8 @@ jobs:
           if-no-files-found: error
       - name: Build serialization comparison
         run: cmake --build build --target compare_formats
+      - name: Live defense smoke test
+        run: python3 scripts/live.py --test
       - name: Run 20-node extended scale trial
         run: |
           python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 20 --lookups 10 --repetitions 1 --output results/scale-20-${{ github.sha }}
