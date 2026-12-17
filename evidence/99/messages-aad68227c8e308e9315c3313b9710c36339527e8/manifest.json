@@ -1,0 +1,23 @@
+{
+  "commit": "aad68227c8e308e9315c3313b9710c36339527e8",
+  "config_sha256": "50adb8ac486f174b423998247bc80d134faf860119084755c28649c14ec7bacf",
+  "seed": 1042605506,
+  "started_at_utc": "2026-12-17T10:15:45.977Z",
+  "clock": "time.perf_counter; UTC wall clock for event timestamps",
+  "N": 8,
+  "k": 4,
+  "alpha": 3,
+  "R": 3,
+  "timeouts": {
+    "rpc_seconds": 2.0,
+    "process_seconds": 60
+  },
+  "bootstrap_scheme": "fixed-relay-route",
+  "underlay": "127.0.0.1 loopback, one host",
+  "tools": {
+    "python": "3.14.4",
+    "node_binary": "/home/runner/work/secure-p2p-overlay/secure-p2p-overlay/build/overlay_node",
+    "node_binary_sha256": "401baa7ecb022ccfd314a1d8a7d10eb7d7bea488bf9a31030873a14167456f17"
+  },
+  "message_count": 30
+}

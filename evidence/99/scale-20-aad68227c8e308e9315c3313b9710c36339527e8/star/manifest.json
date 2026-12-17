@@ -1,0 +1,35 @@
+{
+  "commit": "aad68227c8e308e9315c3313b9710c36339527e8",
+  "config_sha256": "9c377b8ae1a95184cc12b481f63a265d4af336446017fa76fc1f583a8043da29",
+  "seed": 20261202,
+  "started_at_utc": "2026-12-17T10:15:40.602Z",
+  "clock": "time.perf_counter; UTC wall clock for event timestamps",
+  "N": 20,
+  "k": 4,
+  "alpha": 3,
+  "R": 3,
+  "timeouts": {
+    "rpc_seconds": 2.0,
+    "process_seconds": 60
+  },
+  "bootstrap_scheme": "star",
+  "underlay": "127.0.0.1 loopback, one host",
+  "tools": {
+    "python": "3.14.4",
+    "cmake": "cmake version 4.5.1",
+    "cxx": "c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "node_binary": "/home/runner/work/secure-p2p-overlay/secure-p2p-overlay/build/overlay_node",
+    "node_binary_sha256": "401baa7ecb022ccfd314a1d8a7d10eb7d7bea488bf9a31030873a14167456f17"
+  },
+  "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+  "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
+  "repetitions": 1,
+  "trial_manifests": [
+    {
+      "seed": 20261202,
+      "started_at_utc": "2026-12-17T10:15:40.602Z",
+      "config_sha256": "f2ab4c401a2b024d8bf8b1a6c1ecc1b02f9cd0c0ddaf5adc1c7961d200364c5c",
+      "node_binary_sha256": "401baa7ecb022ccfd314a1d8a7d10eb7d7bea488bf9a31030873a14167456f17"
+    }
+  ]
+}

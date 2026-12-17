@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300">
+<text x="90" y="28" font-size="16">join_ring: found (n=55)</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#94a3b8"/>
+<text x="8" y="249.0" font-size="12">min 0</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#94a3b8"/>
+<text x="8" y="249.0" font-size="12">max 0</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#2563eb" stroke-width="3"/>
+<text x="590" y="237.0" font-size="12" fill="#1d4ed8">mean 0</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#dc2626" stroke-dasharray="6 4"/>
+<text x="94" y="261.0" font-size="12" fill="#b91c1c">median 0</text>
+<text x="690" y="282" text-anchor="end" font-size="12">bool</text>
+</svg>

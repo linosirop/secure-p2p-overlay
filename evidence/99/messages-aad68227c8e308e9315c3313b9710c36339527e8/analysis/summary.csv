@@ -1,0 +1,4 @@
+scenario,metric,unit,n,min,max,median,mean,p95
+message,bytes,bytes,30,22.0,22.0,22.0,22.0,22.0
+message,duration,ms,30,7.8443650000110665,9.439758000013398,8.00692650001622,8.072644000001597,8.570804800002918
+message,success,bool,30,1.0,1.0,1.0,1.0,1.0
