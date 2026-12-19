@@ -55,11 +55,6 @@ try:
     for n in list(lab.procs):
         if n!="s":
             lab.join(n)
-    setval("record_ttl_seconds",120)
-    expiry, _ = publish("shortttl")
-    published = time.monotonic()
-    if not fetch(expiry):
-        raise RuntimeError("TTL record absent before expiry")
     x, _ = publish("first")
     y, _ = publish("second")
     verify(x!=y and fetch(x) and fetch(y),"01 aliases")
@@ -92,6 +87,7 @@ try:
     key, keep = publish("three")
     if len(keep)!=3: raise RuntimeError("need three keepers")
     for i,n in enumerate(keep):
+        print("stopping keeper",i+1,n,flush=True)
         lab.stop(n)
         if fetch(key)!=(i<2): raise RuntimeError("keeper count mismatch")
     verify(True,"08 one two three keepers")
@@ -122,6 +118,11 @@ try:
     lab.join("u")
     verify(lab.ids["u"] not in [v for k,v in lab.ids.items() if k!="u"] and
            "found=true" in lab.call("b","find-node","auto",lab.ids["u"]),"16 new identity")
+    setval("record_ttl_seconds",120)
+    expiry, _ = publish("shortttl")
+    published = time.monotonic()
+    if not fetch(expiry):
+        raise RuntimeError("TTL record absent before expiry")
     time.sleep(max(0,123-(time.monotonic()-published)))
     verify(not fetch(expiry),"15 expired record")
 finally:

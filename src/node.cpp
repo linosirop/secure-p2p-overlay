@@ -819,7 +819,7 @@ void publish_record(const Config& config, unsigned short bootstrap_port,
 void lookup_value(const Config& config, unsigned short bootstrap_port, const NodeId& key) {
     const auto identity = Identity::load_or_create(config.state_dir);
     const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
-    RoutingTable candidates(identity.node_id(), config.bucket_size);
+    std::map<NodeId, Contact> candidates;
     std::set<NodeId> queried;
     std::size_t rpc_count = 0;
     std::size_t iterations = 0;
@@ -830,23 +830,25 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
         ++rpc_count;
         for (const auto& contact : response.contacts) {
             if (contact.port == bootstrap_port && contact.host == config.host.to_string()) queried.insert(contact.id);
-            candidates.insert(contact);
+            candidates.emplace(contact.id,contact);
         }
         return response.record;
     };
     std::optional<NodeRecord> best;
     if (!bootstrap_port) {
-        for (const auto& c : local_contacts(config)) candidates.insert(c);
+        for (const auto& c : local_contacts(config)) candidates.emplace(c.id,c);
     } else {
         best = ask({config.host, bootstrap_port});
-        for (const auto& c : local_contacts(config)) candidates.insert(c);
+        for (const auto& c : local_contacts(config)) candidates.emplace(c.id,c);
     }
     for (std::size_t round = 0; round < 64; ++round) {
         std::vector<Contact> batch;
-        for (const auto& contact : candidates.closest(key, candidates.size())) {
-            if (!queried.contains(contact.id)) batch.push_back(contact);
-            if (batch.size() == config.alpha) break;
-        }
+        for (const auto& [id, contact] : candidates)
+            if (!queried.contains(id) && id != self.id) batch.push_back(contact);
+        std::sort(batch.begin(), batch.end(), [&](const Contact& x,const Contact& y) {
+            return closer_to(key,x.id,y.id);
+        });
+        if (batch.size() > config.alpha) batch.resize(config.alpha);
         if (batch.empty()) break;
         ++iterations;
         std::vector<std::pair<Contact, std::future<FindValueResponse>>> pending;
@@ -862,12 +864,12 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
         for (auto& [contact, response_future] : pending) {
             try {
                 auto response = response_future.get();
-                for (const auto& discovered : response.contacts) candidates.insert(discovered);
+                for (const auto& discovered : response.contacts) candidates.emplace(discovered.id,discovered);
                 if (auto& record = response.record; record &&
                     (!best || (record->node_id == best->node_id && record->sequence_number > best->sequence_number)))
                     best = *record;
             } catch (const std::exception& error) {
-                candidates.remove(contact.id);
+                candidates.erase(contact.id);
                 std::osyncstream(std::cerr) << "FIND_VALUE peer failed: " << error.what() << '\n';
             }
         }
