@@ -147,8 +147,8 @@ def impair_subset():
 capture = maint = None
 observations = (out/"observations.jsonl").open("w")
 try:
-    verify(os.environ.get("OVERLAY_LAB")=="1" and os.readlink("/proc/self/ns/net") !=
-           os.readlink("/proc/1/ns/net"), "use run_lab.sh")
+    verify(os.environ.get("OVERLAY_LAB") and os.readlink("/proc/self/ns/net") !=
+           os.environ["OVERLAY_LAB"], "use run_lab.sh")
     run("ip","link","set","lo","up")
     commit = run("git","-c","safe.directory="+str(Path.cwd()),"rev-parse","HEAD").strip()
     (out/"manifest.json").write_text(json.dumps(dict(commit=commit, start=utc_now(),
