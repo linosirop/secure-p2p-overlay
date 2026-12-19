@@ -81,10 +81,42 @@ for case,n in {"warm":30,"loss":30,"delay":30,"rating":150,"random":150}.items()
 for size in ("65536","524288"):
     check(len(data["MiB_s/"+size])==5,size)
 
-for path in sorted(base.glob("recovery-*")):
+for i in range(1,6):
+    path = base/f"recovery-{i}"
     times = json.loads((path/"timing.json").read_text())
-    for k,v in times.items():
-        data[k].append(v)
+    stream=rows(path/"events.jsonl")
+    def stamps(prefix):
+        return [r for r in stream if r["event"].startswith(prefix+" ")]
+    killed, = stamps("SIGKILL")
+    degraded, = stamps("DEGRADED")
+    switched, = stamps("SWITCHED")
+    old,second,third,new = stamps("ACTIVE")
+    first,last = stamps("app_ack")
+    _,resumed = stamps("send")
+    def field(row,k):
+        return re.search(r"\b"+k+r"=(\S+)",row["event"])[1]
+    check(old["ns"] < first["ns"] < killed["ns"] < degraded["ns"] < switched["ns"] <
+          new["ns"] < resumed["ns"] < last["ns"],path)
+    check(field(killed,"id") in field(old,"relays") and field(killed,"id") not in field(new,"relays"),path)
+    check(field(old,"id")==field(degraded,"id")==field(first,"tunnel_id"),path)
+    check(field(switched,"id")==field(last,"tunnel_id")!=field(old,"id"),path)
+    check(len({field(r,"id") for r in (old,second,third,new)})==4,path)
+    check([(r["message_id"],r["text"]) for r in rows(path/"history.jsonl")]==
+          [(field(first,"message_id"),"before"),(field(last,"message_id"),"after")],path)
+    for k,r in zip(("detection_ms","switch_ms","rebuilt_ms","confirmed_after_rebuild_ms"),
+                   (degraded,switched,new,last)):
+        check(times[k]==(r["ns"]-killed["ns"])/1e6,path)
+        data[k].append(times[k])
+    keeper=base/f"keeper-{i}"
+    values=[re.search(r"^record_key=\w{64} owner=\w{64} sequence=\d+$",
+            (keeper/(stage+".log")).read_text(),re.M)[0] for stage in
+            ("find-before-failure","find-after-keeper-failure","find-value-after-bootstrap-failure")]
+    check(len(set(values))==1 and "replicas=3/3" in (keeper/"publish.log").read_text(),keeper)
+    check("found=true" in (keeper/"find-node-after-bootstrap-failure.log").read_text(),keeper)
+passes=re.findall(r"^PASS (\d+) ",(base/"defense.log").read_text(encoding="utf-8"),re.M)
+check(sorted(map(int,passes))==list(range(1,17)),"defense checks")
+check("100% tests passed" in (base/"ct.log").read_text(),"ctest")
+check("OK" in (base/"units.log").read_text(),"python unit tests")
 
 with (base/"summary.csv").open("w",newline="",encoding="utf-8") as file:
     writer=csv.writer(file)
