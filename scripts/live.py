@@ -97,14 +97,14 @@ def execute(line):
         d=json.loads((root/(v or ['a'])[0]/'routing-state.json').read_text())
         print(d['total_contacts'], [(b['index'],len(b['contacts'])) for b in d['buckets'] if b['contacts']])
     elif cmd=='find':
-        print(call('a','find-node',port(seed),ids.get(v[0],v[0])))
+        print(call('a','find-node','auto',ids.get(v[0],v[0])))
     elif cmd=='store':
-        out=call('e','publish',port(seed),v[0])
+        out=call('e','publish','auto',v[0])
         key=re.search(r'record_key=(\w+)',out)[1]
         print(out)
         print('keepers:', [n for n,i in ids.items() if 'replica='+i+' status=stored' in out or 'replica='+i+' status=refreshed' in out])
     elif cmd=='get':
-        out=call('a','find-value',port((v or [seed])[0]),key)
+        out=call('a','find-value',port(v[0]) if v else 'auto',key)
         print(out)
         return 'owner='+ids['e'] in out
     elif cmd=='seed':
@@ -155,29 +155,30 @@ def execute(line):
         execute('get')
     else: print('list buckets find store get seed start stop set route build send size again restart security fail expire quit')
 
-try:
-    print(root,flush=True)
-    for n in 'sabcdefghijk': start(n)
-    for n in 'abcdefghijk': join(n)
-    print('tcpdump -i lo -s0 -U -w',root/'relay.pcap','tcp port',port('b'))
-    print("Manual routes only. For autonomous failover use scripts/pool_demo.py OUTPUT --interactive")
-    if args.test:
-        execute('find e')
-        execute('store test12')
-        if not execute('get'): raise RuntimeError('DHT miss')
-        execute('route bcdj fghk')
-        execute('send Привет 42')
-        execute('again')
-        execute('restart')
-        execute('fail c hello')
-    else:
-        while True:
-            try:
-                line=input('live> ').strip()
-                if line=='quit': break
-                if line: execute(line)
-            except EOFError: break
-            except Exception as exc: print('ERROR:',exc)
-finally:
-    for n in list(procs): stop(n)
+if __name__ == "__main__":
+    try:
+        print(root,flush=True)
+        for n in 'sabcdefghijk': start(n)
+        for n in 'abcdefghijk': join(n)
+        print('tcpdump -i lo -s0 -U -w',root/'relay.pcap','tcp port',port('b'))
+        print("Manual routes only. For autonomous failover use scripts/pool_demo.py OUTPUT --interactive")
+        if args.test:
+            execute('find e')
+            execute('store test12')
+            if not execute('get'): raise RuntimeError('DHT miss')
+            execute('route bcdj fghk')
+            execute('send Привет 42')
+            execute('again')
+            execute('restart')
+            execute('fail c hello')
+        else:
+            while True:
+                try:
+                    line=input('live> ').strip()
+                    if line=='quit': break
+                    if line: execute(line)
+                except EOFError: break
+                except Exception as exc: print('ERROR:',exc)
+    finally:
+        for n in list(procs): stop(n)
 

@@ -1,6 +1,7 @@
 #include "security.hpp"
 
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <filesystem>
 #include <iostream>
 #include <random>
@@ -64,10 +65,20 @@ int main() {
         check(client_keys.receive_key == server_keys.send_key,
               "responder send key differs from initiator receive key");
 
-        auto tampered_hello = client_state.hello_payload;
-        tampered_hello.back() ^= 1;
-        expect_rejected([&] { (void)accept_client_hello(server_identity, tampered_hello); },
-                        "tampered handshake ephemeral key was accepted");
+        for (auto field : {"identity_public_key", "ephemeral", "nonce"}) {
+            auto hello = nlohmann::json::parse(client_state.hello_payload);
+            hello[field][0] = hello[field][0].get<unsigned>() ^ 1U;
+            const auto wire = hello.dump();
+            expect_rejected([&] { (void)accept_client_hello(server_identity, Bytes(wire.begin(),wire.end())); },
+                            "modified handshake field accepted");
+        }
+        check(client_keys.session_id == server_keys.session_id && client_keys.session_id != NodeId{},
+              "session identifiers disagree");
+        auto forged = nlohmann::json::parse(client_state.hello_payload);
+        forged["id"] = node_id_hex(server_identity.node_id());
+        auto encoded = forged.dump();
+        expect_rejected([&] { (void)accept_client_hello(server_identity,Bytes(encoded.begin(),encoded.end())); },
+                        "claimed ID accepted with different public key");
 
         Frame request{Kind::app_message, {1, 2, 3}, {'s', 'e', 'c', 'r', 'e', 't'}};
         const auto protected_request = protect_frame(request, client_keys);
