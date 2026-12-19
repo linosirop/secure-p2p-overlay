@@ -1,0 +1,22 @@
+received FIND_NODE_RESPONSE id=87cbd636-ff55-4cf5-ae94-579c020f45c2
+peer=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05 round=0 returned=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05,2e5f37ca8c33492dc83db0965a16f053bb7e6013e68581e7e1765338e9b15fa7,f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee,
+received FIND_NODE_RESPONSE id=735ce953-5807-4af1-8382-4ae433b862f8
+received FIND_NODE_RESPONSE id=aafb79b5-86de-4a7c-997a-73f131cf860b
+peer=2e5f37ca8c33492dc83db0965a16f053bb7e6013e68581e7e1765338e9b15fa7 round=1 returned=2e5f37ca8c33492dc83db0965a16f053bb7e6013e68581e7e1765338e9b15fa7,d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05,f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee,
+peer=f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee round=1 returned=f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee,d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05,2e5f37ca8c33492dc83db0965a16f053bb7e6013e68581e7e1765338e9b15fa7,
+received STORE_RESPONSE id=830eddda-09ef-456a-b283-1fcd7c6675b9
+replica=2e5f37ca8c33492dc83db0965a16f053bb7e6013e68581e7e1765338e9b15fa7 status=stored
+received STORE_RESPONSE id=0ca5fe4e-58af-4ffd-9b22-11223f624efb
+replica=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05 status=stored
+received STORE_RESPONSE id=ee672ec1-0fac-438a-9231-caaf1b80018e
+replica=f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee status=stored
+record_key=10cb053829d4246027c9b409e34ce671626f27b2c483c0bd8fcb5546ab87c751 replicas=3/3
+selected_keeper=b id=f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee
+FIND_VALUE peer failed: Connection refused [system:111 at /usr/include/boost/asio/detail/reactive_socket_connect_op.hpp:98:5 in function 'static void boost::asio::detail::reactive_socket_connect_op<Handler, IoExecutor>::do_complete(void*, boost::asio::detail::operation*, const boost::system::error_code&, std::size_t)']
+FIND_NODE peer failed: f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee Connection refused [system:111 at /usr/include/boost/asio/detail/reactive_socket_connect_op.hpp:98:5 in function 'static void boost::asio::detail::reactive_socket_connect_op<Handler, IoExecutor>::do_complete(void*, boost::asio::detail::operation*, const boost::system::error_code&, std::size_t)']
+FIND_NODE peer failed: d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05 Connection refused [system:111 at /usr/include/boost/asio/detail/reactive_socket_connect_op.hpp:98:5 in function 'static void boost::asio::detail::reactive_socket_connect_op<Handler, IoExecutor>::do_complete(void*, boost::asio::detail::operation*, const boost::system::error_code&, std::size_t)']
+FIND_VALUE peer failed: Connection refused [system:111 at /usr/include/boost/asio/detail/reactive_socket_connect_op.hpp:98:5 in function 'static void boost::asio::detail::reactive_socket_connect_op<Handler, IoExecutor>::do_complete(void*, boost::asio::detail::operation*, const boost::system::error_code&, std::size_t)']
+FIND_VALUE peer failed: Connection refused [system:111 at /usr/include/boost/asio/detail/reactive_socket_connect_op.hpp:98:5 in function 'static void boost::asio::detail::reactive_socket_connect_op<Handler, IoExecutor>::do_complete(void*, boost::asio::detail::operation*, const boost::system::error_code&, std::size_t)']
+DHT demo passed: bootstrap discovery, three STORE replicas, and FIND_VALUE after keeper failure
+DHT demo passed: FIND_NODE and FIND_VALUE after bootstrap failure
+Logs: results/dht.QmlB5g

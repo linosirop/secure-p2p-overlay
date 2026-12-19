@@ -1,64 +1,67 @@
 # Руководство пользователя
 
-## Требования
+Сборка и системные зависимости приведены в [README](README.md). Команды выполняются из корня проекта в Bash.
 
-Проверенный CI собирает проект на Ubuntu с C++20, CMake 3.20+, Boost 1.74+, nlohmann/json 3.11+, OpenSSL 3 и Bash. Для сценариев нужен Python 3.10+. Установка зависимостей на Debian/Ubuntu:
+## Демонстрация
 
-```bash
-sudo apt-get update
-sudo apt-get install -y cmake g++ libboost-dev nlohmann-json3-dev libssl-dev python3
-```
+| Команда | Что проверить |
+|---|---|
+| `python3 scripts/pool_demo.py results/example --interactive` | 20 процессов, три активных туннеля, автоматическое восстановление. Каталог должен быть новым. |
+| `python3 scripts/live.py --port 21000` | Отдельный ручной стенд с 12 участниками для изменения параметров и маршрутов. |
+| `bash scripts/dht_demo.sh build/overlay_node` | Из трёх хранителей останавливается один и затем отключается bootstrap. |
+| `python3 scripts/defense_checks.py --port 24000` | Набор из 16 проверок из памятки. Дождитесь заключительной строки PASS 15. |
+| `bash scripts/run_lab.sh results/net1` | Новый сетевой эксперимент, передача файлов, выбор по рейтингу, захват пакетов. |
+| `python3 scripts/run_scale_experiment.py --nodes 20 --lookups 30 --repetitions 5 --output results/four1` | Четыре схемы, две последовательные проверки сходимости на сеть. |
+| `python3 scripts/audit_lookups.py results/four1` | Независимый разбор ответов. |
 
-## Сборка и быстрый запуск
-
-Из корня репозитория выполните:
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 2
-ctest --test-dir build --output-on-failure
-bash scripts/demo.sh
-bash scripts/dht_demo.sh
-bash scripts/dht_candidate_failure_demo.sh
-bash scripts/tunnel_demo.sh
-```
-
-Сценарии создают отдельные временные каталоги в `results/`, используют независимые каталоги состояния и удаляют запущенные процессы при завершении. Не запускайте несколько копий с одними портами и каталогами состояния вручную.
-
-## Команды узла
+В приглашении live> выполните по одной команде
 
 ```text
-overlay_node CONFIG serve
-overlay_node CONFIG id
-overlay_node CONFIG ping PORT TEXT
-overlay_node CONFIG find-node PORT TARGET_NODE_ID_HEX
-overlay_node CONFIG publish PORT [ALIAS]
-overlay_node CONFIG find-value PORT RECORD_KEY_HEX
-overlay_node CONFIG build-tunnel ROUTE_JSON
-overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE
-overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID
+list
+buckets a
+find e
+store post14
+get
+build
+send Привет
+again
+restart
+quit
 ```
 
-`serve` запускает узел. `id` выводит NodeID и создаёт постоянную идентичность в `state_dir`, если её ещё нет. Команды `ping`, `find-node`, `publish` и `find-value` используют адрес узла начальной связи как bootstrap. Для поиска укажите полный 64-символьный hex NodeID; для чтения — ключ записи, напечатанный `publish`.
+Команда again передаёт тот же message_id. У адресата должна остаться одна запись для этой пары отправителя и ID. Для другого пути используйте `route bcdj fghk`. Для новой записи выберите другое имя в нижнем регистре. Команды `set alpha 1`, `set k_bucket_size 2` и `set replication_factor 2` меняют последующие клиентские операции a и e. Для изменения работающего сервера перезапустите его. Параметр k клиента ограничивает число возвращаемых контактов. Максимум в данной версии — 4.
 
-`message-history` выводит сохранённую адресатом JSONL-историю сообщений из его `state_dir`; JSON-записи идут в stdout, количество — в stderr. Файл содержит открытый текст, поэтому ограничьте доступ к каталогу состояния.
+## Отдельный узел
 
-Файл маршрута содержит три основных ретранслятора, три резервных, конфигурацию адресата и TTL. Если отправка по основному пути завершается ошибкой, `tunnel-send` автоматически строит маршрут через резервные узлы и повторяет сообщение с тем же `message_id`. Резервный список задаётся заранее:
+Первый аргумент build/overlay_node — собственный файл конфигурации. Второй аргумент задаёт действие.
 
-```json
-{
-  "relays": ["relay-1.json", "relay-2.json", "relay-3.json"],
-  "fallback_relays": ["backup-1.json", "backup-2.json", "backup-3.json"],
-  "destination": "destination.json",
-  "ttl_seconds": 300
-}
-```
+| Действие | Назначение |
+|---|---|
+| `serve`, `id` | Запуск сервера или печать собственного NodeID. |
+| `ping PORT TEXT` | Проверка защищённого обмена. |
+| `find-node PORT NODE_ID` | Вход через первичный контакт с собственным ID как целью. |
+| `find-node auto NODE_ID` | Поиск из собственной таблицы. |
+| `publish auto ALIAS` | Публикация, результат содержит record_key и ответы реплик. |
+| `find-value auto KEY` | Чтение по ключу. Для успеха проверьте владельца и версию. |
+| `maintain ALIAS` | Отдельно запущенный процесс обслуживания. Остановить Ctrl+C. |
+| `pool NODE_ID` | Поиск адресата и построение пула. Требуется работающий сервер, заполненная таблица и достаточное число доступных кандидатов. |
+| `message-history` | История приёма данного узла. |
 
-Сначала `build-tunnel` выводит UUID активного маршрута. Передайте этот UUID команде `tunnel-send` с тем же файлом маршрута. При восстановлении команда выводит новый UUID и путь к `*.recovered.json`; для следующих сообщений используйте этот путь и новый UUID. `tunnel-close` принимает конфигурацию первого ретранслятора и UUID; запрос проходит по туннелю, удаляет его состояние на каждом узле и возвращает подтверждение. Сообщение шифруется для адресата, который должен использовать постоянный каталог `state_dir`. Ретрансляторы видят маршрут, размеры и время передачи, но не открытый текст. Восстановление запускается после ошибки следующей отправки; фоновых heartbeat-проверок нет.
+В процессе pool можно ввести `send Привет`, `file /home/ivan/sample.bin` и `quit`. Допускаются непустые файлы с безопасным ASCII-именем без пробелов. Итог находится в state_dir/received у адресата. Журналы отправителя — sent.jsonl и profiles.jsonl. Для файлов сообщение file_ack означает подтверждение последнего блока. Целостность содержимого дополнительно проверяется в сетевом опыте по хешу сохранённого файла.
 
-## Настройки и результаты
+## Настройки
 
-Каждый JSON в `configs/` задаёт адрес, порт, тайм-аут, максимальный размер кадра, лимит соединений и каталог состояния. Не используйте один `state_dir` для разных логических узлов. Сценарии помещают журналы и промежуточные файлы в новый каталог `results/<scenario>.*`.
+Значения по умолчанию заданы в load_config в src/node.cpp. Базовый шаблон находится в configs/node-a.json. Фактические варианты эксперимента сохранены в evidence/final/four/*/trial-*/effective-configs.json и evidence/final/lab/node-*.json. В лаборатории перед каждым запуском пула меняются strategy и seed. Конкретный порядок указан в events.jsonl.
 
-Принятые адресатом сообщения сохраняются в `message-history.jsonl` в `state_dir`; история также восстанавливает часовой кэш дедупликации после перезапуска. Передача файлов и постоянное DHT-хранилище относятся к расширениям, которые в текущей версии не входят в базовый сценарий. Lookup отправляет до `ALPHA` запросов параллельно и сохраняет число раундов в экспериментальных данных. `scripts/message_experiment.py` выполняет 30 сквозных доставок, а `scripts/run_scale_experiment.py` сохраняет снимки bucket и проверяет невырожденность DHT. Актуальная таблица статуса дана в `docs/TRACEABILITY.md`.
+| Ключ | Значение по умолчанию или диапазон |
+|---|---|
+| node_id_bits, k_bucket_size, alpha, replication_factor | 256 бит фиксированы протоколом, k от 1 до 4, α от 1 до 16, R от 1 до 3 |
+| record_ttl_seconds | 180 с. Валидны подписанные записи с TTL 120–300 с. |
+| refresh_seconds, republish_seconds | 60 с каждый. Публикация не реже раза за половину TTL при доступной сети. |
+| relay_count, pool_size, tunnel_ttl | 3, 3, 600 с |
+| heartbeat_ms, failure_threshold | 500 мс, один отказ. В серии SIGKILL интервал 300 мс. |
+| strategy, seed | rating либо random, 42 |
+| max_file_bytes, file_timeout_seconds | 8 388 608 байт, 60 с без поступления блока |
+| max_frame_payload, timeout_seconds | 65 536 байт, 2 с из шаблона, 10 с для больших серий |
 
+У каждого процесса должны быть свой порт и каталог состояния. Не запускайте две копии одной конфигурации. При ошибке адреса сначала проверьте занятые порты и ранее запущенный стенд.

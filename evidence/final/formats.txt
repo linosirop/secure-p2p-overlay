@@ -1,0 +1,2 @@
+JSON: 31 bytes
+MessagePack: 27 bytes

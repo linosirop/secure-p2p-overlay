@@ -1,0 +1,4 @@
+received FIND_NODE_RESPONSE id=ca33cc7a-38dc-4ae3-93f6-28e8b4ce0ff2
+peer=bfd073858edea9bd7c07fda489ca1bc108d6967a419c68c76fc47d97b6d7d851 round=0 returned=bfd073858edea9bd7c07fda489ca1bc108d6967a419c68c76fc47d97b6d7d851,
+lookup target=8136ee8313b27b2952c397f8d9f06069949b26cec3ce4dcc2cd768ae22b96802 rpc_count=1 iterations=0 contacts=1 found=false
+contact=bfd073858edea9bd7c07fda489ca1bc108d6967a419c68c76fc47d97b6d7d851 endpoint=127.0.0.1:54105

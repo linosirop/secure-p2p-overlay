@@ -59,10 +59,21 @@ check((lab/"maintenance.log").read_text().count("republish complete")>=2,"republ
 hist = {r["message_id"]:r["text"] for r in rows(lab/"history.jsonl")}
 observations = rows(lab/"observations.jsonl")
 builds=[r for r in observations if r["metric"]=="build"]
+nodes = {m[2]: int(m[1]) for line in events if (m:=re.match(r"node=(\d+) id=([0-9a-f]{64}) ",line))}
+hops = lab/"hops" if (lab/"hops").is_dir() else lab
+transit = {i:set(re.findall(r"^received TUNNEL_DATA id=([a-f0-9-]+)$",
+                         (hops/f"node-{i}.log").read_text(encoding="utf-8"),re.M)) for i in nodes.values()}
+check(len(nodes)==20 and len(transit)==20,"node inventory")
+relays=[]
 for obs in observations:
     value=obs["value"]
     if obs["metric"]=="message_ms":
         check(hist[obs["id"]]==f'CONTROL-PANIN-9f2ad7-{obs["case"]}-{obs["seed"]}-{obs["index"]}',obs)
+        if obs["case"]=="after-cut":
+            switched=next(e for e in reversed(events) if e.startswith("SWITCHED "))
+            relays=[nodes[k] for k in switched.split("relays=")[1].strip(",").split(",")]
+        check(len(relays)==3 and len(set(relays))==3 and 0 not in relays and 19 not in relays,relays)
+        check(all(obs["id"] in transit[i] for i in [*relays,0]),obs)
         data["ms/"+obs["case"]].append(value)
     elif obs["metric"]=="goodput_Bps":
         size=obs["size"]
@@ -71,7 +82,9 @@ for obs in observations:
         check(hashlib.sha256(random.Random(101+obs["index"]).randbytes(size)).hexdigest()==obs["sha256"],obs)
         data["MiB_s/"+str(size)].append(value/1048576)
         data["extra_percent/"+str(size)].append(100*(1-size/obs["tx_bytes"]))
+        data["overhead_percent/"+str(size)].append(100*(1-4*size/obs["tx_bytes"]))
     elif obs["metric"]=="build":
+        relays = [nodes[k] for k in obs["relays"].strip(",").split(",")]
         if obs is builds[0] or obs is builds[-1]:
             data["build_ms/control"].append(value)
         else:
@@ -136,4 +149,4 @@ for i,(title,keys) in enumerate([("Медиана холодного запус�
         v=statistics.median(data[key])
         svg.append(f'<text x="{x}" y="{y+17}">{key.split("/")[1]}</text><rect x="{x+100}" y="{y}" width="{205*v/m}" height="22" fill="#116c78"/><text x="{x+318}" y="{y+17}">{v:.2f}</text>')
 (base/"summary.svg").write_text("".join(svg)+"</svg>",encoding="utf-8")
-print("Verified 20 networks, 600 lookup traces, 10 files and message history.")
+print("Verified 20 networks, 600 lookup traces, 10 files, hop logs, recovery, keeper and 16 defense checks.")

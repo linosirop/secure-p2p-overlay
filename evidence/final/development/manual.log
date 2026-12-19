@@ -1,0 +1,9 @@
+/home/ivan/advanced6/results/live-s7q2ze2e
+Traceback (most recent call last):
+  File "/home/ivan/advanced6/scripts/live.py", line 162, in <module>
+    for n in 'sabcdefghijk': start(n)
+                             ^^^^^^^^
+  File "/home/ivan/advanced6/scripts/live.py", line 54, in start
+    raise RuntimeError(log.read_text())
+RuntimeError: bind: Address already in use [system:98 at /usr/include/boost/asio/detail/reactive_socket_service.hpp:161:5 in function 'boost::system::error_code boost::asio::detail::reactive_socket_service<Protocol>::bind(implementation_type&, const endpoint_type&, boost::system::error_code&)']
+

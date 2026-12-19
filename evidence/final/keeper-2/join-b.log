@@ -1,0 +1,4 @@
+received FIND_NODE_RESPONSE id=374a8cdf-d428-407a-97f0-2be6321c2f3b
+peer=6ff019a43acfaabeef44a4524b25c805c1c38cffdc02a17128da192989e50c3e round=0 returned=6ff019a43acfaabeef44a4524b25c805c1c38cffdc02a17128da192989e50c3e,
+lookup target=ded2522ed47cd18bf80ea47b4a3141c9858da7bbe69cd5c17d33d336592d345e rpc_count=1 iterations=0 contacts=1 found=false
+contact=6ff019a43acfaabeef44a4524b25c805c1c38cffdc02a17128da192989e50c3e endpoint=127.0.0.1:52009

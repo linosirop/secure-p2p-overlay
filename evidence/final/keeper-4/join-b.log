@@ -1,0 +1,4 @@
+received FIND_NODE_RESPONSE id=bdc35783-b006-4bde-8564-b1acfcd172a9
+peer=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05 round=0 returned=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05,
+lookup target=f50ca4d47ab1285e3654f95c33ab5c9f86cec2999c9d9bd77a9c2f2fc19170ee rpc_count=1 iterations=0 contacts=1 found=false
+contact=d28b36707b8794b43ef2064cdd93ec4c41e0fc832509f8603819a3c3518dfa05 endpoint=127.0.0.1:44319

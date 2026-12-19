@@ -3,3 +3,7 @@
 evidence/** -text
 *.sh text eol=lf
 *.py text eol=lf
+REVISION export-subst
+*.pcap binary
+*.docx binary
+*.pdf binary

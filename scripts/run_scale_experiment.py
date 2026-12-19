@@ -24,6 +24,19 @@ LOOKUPS_DEFAULT = 30
 SEED_DEFAULT = 20261202
 
 
+def revision():
+    root = Path(__file__).resolve().parents[1]
+    archive = root / "REVISION"
+    if archive.is_file():
+        value = archive.read_text().strip()
+        if re.fullmatch(r"[a-f0-9]{40}", value):
+            return value
+    if (root / ".git").exists():
+        return subprocess.check_output(["git", "-c", "safe.directory="+str(root),
+                                        "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    return "unversioned"
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -116,10 +129,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
     configs_blob = json.dumps([json.loads(path.read_text(encoding="utf-8")) for path in config_paths],
                               sort_keys=True, separators=(",", ":")).encode()
     (run_dir / "effective-configs.json").write_bytes(configs_blob)
-    try:
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = "unknown"
+    commit = revision()
     manifest = {
         "commit": commit,
         "config_sha256": hashlib.sha256(configs_blob).hexdigest(),

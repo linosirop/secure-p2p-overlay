@@ -1,0 +1,1 @@
+{"host": "127.0.0.1", "port": 41815, "timeout_seconds": 10, "version": 1, "max_frame_payload": 65536, "max_connections": 32, "state_dir": "/home/ivan/advanced6/results/lab2/private-3", "node_id_bits": 256, "k_bucket_size": 4, "alpha": 3, "replication_factor": 3, "heartbeat_ms": 10000, "refresh_seconds": 2, "republish_seconds": 3, "relay_count": 3, "pool_size": 3}

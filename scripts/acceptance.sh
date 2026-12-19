@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p results
 run=$(mktemp -d results/acceptance.XXXXXXXX)
 echo "Run directory $run"
+python3 -c 'import sys; sys.path.insert(0,"scripts"); from run_scale_experiment import revision; print(revision())' >"$run/revision.txt"
 trap 'echo "Run stopped at line $LINENO. Inspect $run" >&2' ERR
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2

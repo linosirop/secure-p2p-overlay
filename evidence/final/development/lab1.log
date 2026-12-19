@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/home/ivan/advanced6/scripts/network_lab.py", line 151, in <module>
+    os.readlink("/proc/1/ns/net"), "use run_lab.sh")
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+PermissionError: [Errno 13] Permission denied: '/proc/1/ns/net'

@@ -24,6 +24,8 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
+      - name: Audit archived measurements
+        run: python3 scripts/verify_final.py
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure
       - name: Test experiment analysis

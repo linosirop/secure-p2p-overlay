@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from run_scale_experiment import available_port, wait_ready, utc_now
+from run_scale_experiment import available_port, wait_ready, utc_now, revision
 
 node = Path("build/overlay_node").resolve()
 interactive = "--interactive" in sys.argv[2:]
@@ -60,7 +60,7 @@ def verify(ok, reason):
 
 
 try:
-    log("commit=" + subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    log("commit=" + revision())
     for i in range(20):
         cfg = json.loads(Path("configs/node-a.json").read_text())
         port = available_port()

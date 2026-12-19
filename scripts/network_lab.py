@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from run_scale_experiment import available_port, wait_ready, utc_now
+from run_scale_experiment import available_port, wait_ready, utc_now, revision
 
 node = Path("build/overlay_node").resolve()
 interactive = False
@@ -150,7 +150,7 @@ try:
     verify(os.environ.get("OVERLAY_LAB") and os.readlink("/proc/self/ns/net") !=
            os.environ["OVERLAY_LAB"], "use run_lab.sh")
     run("ip","link","set","lo","up")
-    commit = run("git","-c","safe.directory="+str(Path.cwd()),"rev-parse","HEAD").strip()
+    commit = revision()
     (out/"manifest.json").write_text(json.dumps(dict(commit=commit, start=utc_now(),
         binary_sha256=hashlib.sha256(node.read_bytes()).hexdigest(), clock="monotonic_ns", N=20,
         k=4, alpha=3, R=3, timeout=10, bootstrap="predecessor", seeds=list(range(101,106)),
