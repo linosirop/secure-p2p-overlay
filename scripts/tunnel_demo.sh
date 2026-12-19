@@ -132,5 +132,5 @@ done
 recovered_close=$("$node" "$run_dir/a.json" tunnel-close "$run_dir/f.json" "$recovered_tunnel")
 grep -Eq "tunnel_id=$recovered_tunnel state=closed" <<<"$recovered_close"
 for name in f g h e; do grep -q 'received TUNNEL_CLOSE' "$run_dir/$name.log"; done
-echo "Tunnel demo passed: encrypted delivery, network close, relay failure, automatic rebuild, and resumed delivery"
+echo "Tunnel demo passed: encrypted delivery, network close, relay failure, configured manual fallback, and resumed delivery"
 echo "Logs: $run_dir"

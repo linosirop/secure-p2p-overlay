@@ -19,7 +19,7 @@ from pathlib import Path
 
 
 CSV_FIELDS = ("trial_id", "scenario", "metric", "value", "unit", "timestamp_utc")
-NODES_DEFAULT = 12
+NODES_DEFAULT = 20
 LOOKUPS_DEFAULT = 30
 SEED_DEFAULT = 20261202
 
@@ -95,6 +95,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                  nodes: int, lookups: int, seed: int) -> None:
     run_dir.mkdir(parents=True, exist_ok=False)
     rng = random.Random(seed ^ (0x51A7 if scheme == "star" else 0xA117))
+    rpc_timeout = float(base_config.get("experiment_timeout_seconds", 10))
     config_paths: list[Path] = []
     ports: list[int] = []
     (run_dir / "logs").mkdir(parents=True)
@@ -105,7 +106,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
         while config["port"] in ports:
             config["port"] = available_port()
         config["state_dir"] = str((run_dir / "state" / name).resolve())
-        config["timeout_seconds"] = 10
+        config["timeout_seconds"] = rpc_timeout
         path = run_dir / "configs" / f"{name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -114,6 +115,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
 
     configs_blob = json.dumps([json.loads(path.read_text(encoding="utf-8")) for path in config_paths],
                               sort_keys=True, separators=(",", ":")).encode()
+    (run_dir / "effective-configs.json").write_bytes(configs_blob)
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
@@ -128,13 +130,13 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
         "k": int(base_config["k_bucket_size"]),
         "alpha": int(base_config["alpha"]),
         "R": int(base_config["replication_factor"]),
-        "timeouts": {"rpc_seconds": float(base_config["timeout_seconds"]), "process_seconds": 60},
+        "timeouts": {"rpc_seconds": rpc_timeout, "process_seconds": 60},
         "bootstrap_scheme": scheme,
         "underlay": "127.0.0.1 loopback, one host",
         "tools": {"python": sys.version.split()[0], "cmake": version_line("cmake"),
                   "cxx": version_line("c++"), "node_binary": str(node),
                   "node_binary_sha256": hashlib.sha256(node.read_bytes()).hexdigest()},
-        "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+        "seed_policy": "seed selects eligible real node pairs; node identities use OS randomness",
         "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -218,7 +220,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                               and any(p == target and int(r) > int(round_no) for p,r,_ in responses)
                               for peer,round_no,returned in responses)
                 success = (result.returncode == 0 and found and target not in initial and learned
-                           and len(peers) == len(set(peers)) and peers[0] in initial
+                           and rpc_count == len(peers) == len(set(peers)) and peers[0] in initial
                            and f"contact={target} endpoint=" in result.stdout)
                 if not success:
                     failures.append(lookup_index)

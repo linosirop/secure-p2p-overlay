@@ -160,6 +160,7 @@ try:
     for n in 'sabcdefghijk': start(n)
     for n in 'abcdefghijk': join(n)
     print('tcpdump -i lo -s0 -U -w',root/'relay.pcap','tcp port',port('b'))
+    print("Manual routes only. For autonomous failover use scripts/pool_demo.py OUTPUT --interactive")
     if args.test:
         execute('find e')
         execute('store test12')

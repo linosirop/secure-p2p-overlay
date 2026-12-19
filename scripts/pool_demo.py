@@ -11,6 +11,7 @@ import time
 from run_scale_experiment import available_port, wait_ready, utc_now
 
 node = Path("build/overlay_node").resolve()
+interactive = "--interactive" in sys.argv[2:]
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=False)
 servers, configs, ids, ports, logs = [], [], [], [], []
@@ -22,6 +23,8 @@ raw = (out / "events.jsonl").open("w")
 def log(event):
     stamp = time.monotonic_ns()
     print(json.dumps(dict(ns=stamp, utc=utc_now(), event=event)), file=raw, flush=True)
+    if interactive and not event.startswith(("peer=", "received ")):
+        print(event, flush=True)
     return stamp
 
 
@@ -89,7 +92,9 @@ try:
     ready, _ = expect("READY ")
     before, _ = send("before")
     verify(field(before, "tunnel_id") == field(ready, "id"), "wrong initial route")
-    victim = ids.index(groups[0][1])
+    position = int(input("Остановить ретранслятор 1, 2 или 3? ")) if interactive else 2
+    verify(1 <= position <= 3, "invalid relay position")
+    victim = ids.index(groups[0][position-1])
     start = log(f"SIGKILL node={victim} id={ids[victim]}")
     servers[victim].kill()
     verify(servers[victim].wait(5) == -9, "relay did not die by SIGKILL")

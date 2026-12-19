@@ -2,7 +2,7 @@ name: C++ build and tests
 
 on:
   push:
-    branches: [main, defense-dec17]
+    branches: [main, defense-dec17, review-rework]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -28,8 +28,10 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Test experiment analysis
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Run five independent 12-node star and ring trials
-        run: python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 12 --lookups 30 --repetitions 5 --output results/scale-${{ github.sha }}
+      - name: Run five independent 20-node star and ring trials
+        run: python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 20 --lookups 30 --repetitions 5 --output results/scale-${{ github.sha }}
+      - name: Check the chain of authenticated replies
+        run: python3 scripts/audit_lookups.py results/scale-${{ github.sha }}
       - name: Analyze raw scale measurements
         run: |
           python3 scripts/analyze_experiment.py results/scale-${{ github.sha }}/star/manifest.json results/scale-${{ github.sha }}/star/observations.csv
@@ -42,25 +44,19 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: scale-experiment-${{ github.sha }}
-          path: results/scale-${{ github.sha }}
+          path: |
+            results/scale-${{ github.sha }}
+            !results/**/state/**
           if-no-files-found: error
       - name: Build serialization comparison
         run: cmake --build build --target compare_formats
       - name: Live defense smoke test
         run: python3 scripts/live.py --test
-      - name: Run 20-node extended scale trial
+      - name: Run five idle relay failures
         run: |
-          python3 scripts/run_scale_experiment.py --node build/overlay_node --nodes 20 --lookups 10 --repetitions 1 --output results/scale-20-${{ github.sha }}
-          python3 scripts/analyze_experiment.py results/scale-20-${{ github.sha }}/star/manifest.json results/scale-20-${{ github.sha }}/star/observations.csv
-          python3 scripts/analyze_experiment.py results/scale-20-${{ github.sha }}/ring/manifest.json results/scale-20-${{ github.sha }}/ring/observations.csv
-      - name: Run five relay failure trials
-        run: |
-          bash scripts/capture_tunnel_evidence.sh build/overlay_node results/tunnel-evidence
-          mkdir -p results/failure-series
           for trial in 1 2 3 4 5; do
-            bash scripts/tunnel_demo.sh build/overlay_node > results/failure-series/relay-${trial}.log
+            python3 scripts/pool_demo.py results/failure-series/pool-$trial
           done
-          test "$(grep -l 'relay failure, automatic rebuild' results/failure-series/relay-*.log | wc -l)" -eq 5
       - name: Run five keeper failure trials
         run: |
           mkdir -p results/failure-series
@@ -77,9 +73,10 @@ jobs:
         with:
           name: extended-scale-and-failures-${{ github.sha }}
           path: |
-            results/scale-20-${{ github.sha }}
-            results/failure-series
-            results/tunnel-evidence
-            results/messages-${{ github.sha }}
+            results/failure-series/*.log
+            results/failure-series/pool-*/events.jsonl
+            results/failure-series/pool-*/timing.json
+            results/failure-series/pool-*/history.jsonl
+            results/messages-${{ github.sha }}/observations.csv
+            results/messages-${{ github.sha }}/manifest.json
           if-no-files-found: error
-
