@@ -11,7 +11,9 @@ mkdir -p results
 run_dir=$(mktemp -d results/stage1.XXXXXX)
 "$node" configs/node-a.json serve >"$run_dir/node-a.log" 2>&1 &
 server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+"$node" configs/node-b.json serve >"$run_dir/server-b.log" 2>&1 &
+peer_pid=$!
+trap 'kill "$peer_pid" "$server_pid" 2>/dev/null || true; wait "$peer_pid" "$server_pid" 2>/dev/null || true' EXIT
 for ((attempt=0; attempt<50; attempt++)); do
     if grep -q 'listening on' "$run_dir/node-a.log" || ! kill -0 "$server_pid" 2>/dev/null; then
         break
@@ -24,8 +26,14 @@ if [[ -z "$peer_port" ]]; then
     exit 1
 fi
 "$node" configs/node-b.json ping "$peer_port" 'Проверка TCP' 2>&1 | tee "$run_dir/node-b.log"
-target_id=$("$node" configs/node-b.json id)
+for ((attempt=0; attempt<50; attempt++)); do
+    if grep -q 'listening on' "$run_dir/server-b.log"; then break; fi
+    sleep 0.1
+done
+grep -q 'listening on' "$run_dir/server-b.log"
+target_id=$("$node" configs/node-a.json id)
 "$node" configs/node-b.json find-node "$peer_port" "$target_id" 2>&1 | tee -a "$run_dir/node-b.log"
+grep -q "target=$target_id .* found=true" "$run_dir/node-b.log"
 if [[ -n "$checks" ]]; then
     "$checks" "$peer_port"
 fi

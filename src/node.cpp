@@ -717,7 +717,7 @@ Search search_nodes(const Config& config, const Contact& self, unsigned short bo
         return closer_to(target, a.id, b.id);
     };
     while (!frontier.empty() && result.rounds < 64) {
-        if (target != self.id && queried.contains(target) &&
+        if (!discover && target != self.id && queried.contains(target) &&
             std::any_of(result.nearest.begin(), result.nearest.end(),
                         [&](const auto& c) { return c.id == target; })) break;
         ++result.rounds;
@@ -1034,7 +1034,16 @@ void run_pool(const Config& config, const NodeId& target) {
         std::cout << std::endl;
     };
     auto refill = [&] {
-        auto candidates = search_nodes(config, self, 0, self.id, true).nearest;
+        // A single XOR neighbourhood can be much smaller than the pool.
+        // Query different prefixes using only our own k-buckets as seeds.
+        std::vector<Contact> candidates;
+        std::set<NodeId> seen{self.id, target};
+        for (unsigned prefix = 0; prefix < 16 && candidates.size() < config.pool_size * config.hops; ++prefix) {
+            NodeId key = self.id;
+            key[0] ^= static_cast<std::uint8_t>((prefix * 0x90u) & 0xffu);
+            for (const auto& peer : search_nodes(config, self, 0, key, true).nearest)
+                if (seen.insert(peer.id).second) candidates.push_back(peer);
+        }
         std::set<NodeId> used{target, self.id};
         for (const auto& life : pool)
             if (life.state() == TunnelState::active)
