@@ -1,0 +1,59 @@
+{
+  "commit": "2f931470d6c866fcf6ad4d59317d8a3c4b92f08b",
+  "config_sha256": "7b57782fc60d0d77510019b050d4922800c8e6aec41435cefdb349686ba9dbb9",
+  "seed": 20261202,
+  "started_at_utc": "2026-12-19T15:15:05.303Z",
+  "clock": "time.perf_counter; UTC wall clock for event timestamps",
+  "N": 20,
+  "k": 4,
+  "alpha": 3,
+  "R": 3,
+  "timeouts": {
+    "rpc_seconds": 2.0,
+    "process_seconds": 60
+  },
+  "bootstrap_scheme": "ring",
+  "underlay": "127.0.0.1 loopback, one host",
+  "tools": {
+    "python": "3.12.3",
+    "cmake": "cmake version 3.28.3",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "node_binary": "/home/ivan/final17/build/overlay_node",
+    "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+  },
+  "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+  "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
+  "repetitions": 5,
+  "trial_manifests": [
+    {
+      "seed": 20261202,
+      "started_at_utc": "2026-12-19T15:15:05.303Z",
+      "config_sha256": "04cc95ed6d097045594fc744abc5aca8393d3740805236869e64089437074e2b",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    },
+    {
+      "seed": 20261203,
+      "started_at_utc": "2026-12-19T15:15:08.508Z",
+      "config_sha256": "a93c52a1923104fd0b3f050b1b5ce5feeca02d75d36516f82f8a938f3965bfcf",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    },
+    {
+      "seed": 20261204,
+      "started_at_utc": "2026-12-19T15:15:11.486Z",
+      "config_sha256": "76d5c620b85661d8cb6a6890472600f32c0b1125959b1c01d2ca88247b6654e8",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    },
+    {
+      "seed": 20261205,
+      "started_at_utc": "2026-12-19T15:15:14.076Z",
+      "config_sha256": "36df8552214179840d1016f5f3cbdab35d5cbee04048571acc130961261cab3e",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    },
+    {
+      "seed": 20261206,
+      "started_at_utc": "2026-12-19T15:15:16.849Z",
+      "config_sha256": "edab55150c6d6caa7ea13ff391525aeb48a49511ed5d53cd809cb4fe9df877c3",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    }
+  ]
+}

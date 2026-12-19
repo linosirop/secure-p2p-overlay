@@ -1,0 +1,26 @@
+{
+  "commit": "02f96edfe80e6d6837ffcf58d40aed885cdfb9a1",
+  "config_sha256": "18cd5ebe1160ffd8f70c73b5202c07063ab80acf54b9f64badd7e29ea591f2b9",
+  "seed": 20261205,
+  "started_at_utc": "2026-12-19T15:12:21.270Z",
+  "clock": "time.perf_counter; UTC wall clock for event timestamps",
+  "N": 20,
+  "k": 4,
+  "alpha": 3,
+  "R": 3,
+  "timeouts": {
+    "rpc_seconds": 2.0,
+    "process_seconds": 60
+  },
+  "bootstrap_scheme": "ring",
+  "underlay": "127.0.0.1 loopback, one host",
+  "tools": {
+    "python": "3.12.3",
+    "cmake": "cmake version 3.28.3",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "node_binary": "/home/ivan/proof17/build/overlay_node",
+    "node_binary_sha256": "dcf4a631af52b004559dd915b186bf6c9646a73196c50dffdd3c9fb21f218371"
+  },
+  "seed_policy": "seed controls generated lookup targets; node identities use OS randomness",
+  "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets"
+}

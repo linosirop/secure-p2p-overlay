@@ -1,77 +1,32 @@
-## Живая защита на Linux
-
-После установки зависимостей из раздела сборки, включая python3 и tcpdump, выполните из корня чистого клона:
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j2 && python3 scripts/live.py
-```
-
-Команды в приглашении live>: `list`, `buckets a`, `find e`, `store post14`, `get`, `build`, `send Привет`, `again`, `fail c Привет`, `quit`. Для запуска другой серии используйте `python3 scripts/live.py --host 127.0.0.1 --port 22000`. Для автоматической проверки — `python3 scripts/live.py --test`. Каждый запуск создаёт независимый каталог в results. Не публикуйте его целиком, там есть закрытые ключи.
-
 # Защищённая оверлейная сеть
 
-Курсовая работа по защищённой оверлейной P2P-сети. Работают TCP PING/PONG, постоянная Ed25519-идентичность, защищённые AKE-сессии, XOR-таблица Kademlia, FIND_NODE, подписанные NodeRecord, STORE/FIND_VALUE, построение цепочки из трёх ретрансляторов и доставка сообщения адресату с подтверждением. Полезная нагрузка туннеля сквозным образом шифруется для адресата на X25519/HKDF/ChaCha20-Poly1305; ключ шифрования подписан долговременной Ed25519-идентичностью. Адресат сохраняет принятые сообщения в `message-history.jsonl` каталога состояния и использует последние 60 минут истории для дедупликации после перезапуска. При ошибке отправки поддерживается восстановление через заранее заданные `fallback_relays`; постоянный мониторинг туннелей и передача файлов не реализованы.
+Проверка замечаний к версии RC2 описана в [протоколе испытаний](REVIEW.md). Исходные данные находятся в [evidence/review](evidence/review). Предыдущие отчёты и старые таблицы результатов относятся к другим версиям.
 
-## Сборка и запуск
+## Проверка без сборки
 
-Нужны Linux, компилятор с поддержкой C++20, CMake 3.20+, Boost 1.74+, nlohmann/json 3.11+, OpenSSL 3 и Bash. На Debian или Ubuntu установите зависимости:
+Из корня репозитория запустите `python3 scripts/audit_review.py`. Нужен Python 3.10 или новее. Скрипт проверяет контрольные суммы, конфигурации, цепочки поиска, записи DHT и порядок событий после остановки ретранслятора.
 
-```bash
-sudo apt install g++ cmake libboost-dev nlohmann-json3-dev libssl-dev
-```
-
-Из корня репозитория:
+## Новый запуск на Ubuntu 24.04 или в WSL
 
 ```bash
-cmake -S . -B build
+sudo apt-get update
+sudo apt-get install -y cmake g++ libboost-dev nlohmann-json3-dev libssl-dev python3
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ctest --test-dir build --output-on-failure
-bash scripts/demo.sh
-bash scripts/dht_demo.sh
-bash scripts/dht_candidate_failure_demo.sh
-bash scripts/tunnel_demo.sh
-bash scripts/capture_tunnel_evidence.sh build/overlay_node results/tunnel-evidence
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 scripts/pool_demo.py "results/show-$(date +%s)" --interactive
 ```
 
-Сценарий запускает принимающий узел на `127.0.0.1:19001`, дожидается его готовности и запускает второй процесс. Операционная система выделяет второму процессу исходящий порт. Журналы сохраняются в отдельном каталоге `results/stage1.*`. В журналах совпадают идентификаторы PING и PONG, а клиент выводит текст «Проверка TCP».
+Дождитесь первого подтверждения и выберите номер ретранслятора от 1 до 3. Стенд остановит этот процесс. Следите за событиями `DEGRADED`, `SWITCHED`, `BUILDING`, `ACTIVE`. Следующая отправка происходит после восстановления. В `events.jsonl` остаются время, адресуемые узлы и идентификаторы туннелей. Проверьте два доставленных сообщения в `history.jsonl`.
 
-Чтобы показать обмен в двух терминалах, выполните в первом:
+## Новый опыт DHT
 
 ```bash
-build/overlay_node configs/node-a.json serve
+out="results/lookup-$(date +%s)"
+python3 scripts/run_scale_experiment.py --nodes 20 --lookups 30 --repetitions 5 --output "$out"
+python3 scripts/audit_lookups.py "$out"
+bash scripts/dht_demo.sh build/overlay_node
 ```
 
-Во втором:
-
-```bash
-build/overlay_node configs/node-b.json ping 19001 'Проверка TCP'
-```
-
-Принимающий узел останавливается по Ctrl+C. Если порт 19001 занят, измените поле `port` в `configs/node-a.json` и для ручного запуска передайте новый порт команде `ping`. Сценарий демонстрации определяет порт автоматически.
-
-## Что показать на предзащите
-
-1. Запустить CTest и демонстрацию. Показать один и тот же `request_id` в журналах обоих процессов.
-2. Объяснить, почему TCP может доставить заголовок по частям, и показать цикл чтения в `src/protocol.cpp`.
-3. Показать, где проверяется длина перед выделением буфера, и как после закрытия ошибочного соединения сервер продолжает принимать PING.
-
-4. Показать `overlay_node configs/node-b.json id`, затем сетевой поиск `overlay_node configs/node-b.json find-node 19001 <NodeID>` и контакты, полученные через FIND_NODE.
-
-5. Для публикации записи используйте `overlay_node configs/node-b.json publish 19001 [alias]`, затем найдите напечатанный `record_key` командой `overlay_node configs/node-a.json find-value 19001 <record_key>`. Для успешной публикации нужны как минимум две доступные реплики. Записи пока хранятся в памяти и исчезают при остановке узлов.
-
-6. Для сетевой проверки цепочки и доставки сообщения выполните `bash scripts/tunnel_demo.sh`. Скрипт запускает восемь локальных процессов: инициатор, шесть ретрансляторов и адресат; строит туннель, проверяет сохранение истории, закрытие маршрута и автоматическое восстановление после отказа. Команда `overlay_node CONFIG build-tunnel ROUTE_JSON` принимает JSON с тремя путями конфигураций ретрансляторов, конфигурацией адресата и TTL в секундах. После построения команда `overlay_node CONFIG tunnel-send ROUTE_JSON TUNNEL_UUID MESSAGE` отправляет сообщение по тому же маршруту, а `overlay_node CONFIG tunnel-close FIRST_RELAY_CONFIG TUNNEL_UUID` закрывает его. Секретный X25519-ключ адресата хранится рядом с ключом Ed25519 в его `state_dir`; адресат должен использовать тот же каталог состояния. Пример JSON-маршрута создаётся скриптом в `results/tunnel.*`.
-
-Команда `overlay_node CONFIG message-history` выводит сохранённую адресатом JSONL-историю. В ней есть открытый текст; защищайте каталог состояния средствами ОС.
-
-[Проектное решение](ARCHITECTURE.md) · [Формат протокола](PROTOCOL.md)
-
-## Документы к курсовой
-
-- [Руководство пользователя](USERGUIDE.md)
-- [План эксперимента и формат результатов](docs/EXPERIMENT_PLAN.md)
-- [Матрица требований и подтверждений](docs/TRACEABILITY.md)
-- [Пояснительная записка](docs/REPORT_DRAFT.md)
-- [Материалы презентации](docs/PRESENTATION_OUTLINE.md)
-
-Скрипт `scripts/run_scale_experiment.py` запускает 12 локальных узлов с топологиями `star` и `ring`, выполняет 30 случайных lookup за повтор и поддерживает пять независимых повторов. Каждый узел сохраняет полный снимок 256 bucket, а контроллер проверяет условие невырожденности DHT. `scripts/dht_demo.sh` проверяет три реплики, отказ выбранного хранителя, отказ bootstrap-узла и продолжение поиска. `scripts/dht_candidate_failure_demo.sh` отдельно проверяет удаление недоступного кандидата lookup. `scripts/message_experiment.py` выполняет не менее 30 сквозных доставок через туннель и сохраняет сырые метрики. `scripts/capture_tunnel_evidence.sh` записывает loopback pcap и проверяет отсутствие открытого текста прикладного сообщения. CI сохраняет сырые измерения, манифесты и сводки в артефактах Actions для каждого коммита. Обработчик `scripts/analyze_experiment.py` строит таблицы и SVG из неизменённых CSV.
-
+Каталоги запусков в `results/` содержат приватное состояние. Для публикации выбирайте только открытые экспериментальные данные. Встроенный ручной стенд `python3 scripts/live.py` использует заранее указанные резервные адреса. Его команда `fail` проверяет отправку через резерв по запросу. Для проверки автоматического восстановления используйте `pool_demo.py`.

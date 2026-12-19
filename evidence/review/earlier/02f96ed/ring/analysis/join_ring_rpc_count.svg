@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300">
+<text x="90" y="28" font-size="16">join_ring: rpc_count (n=95)</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#94a3b8"/>
+<text x="8" y="249.0" font-size="12">min 1</text>
+<line x1="90" y1="55.0" x2="690" y2="55.0" stroke="#94a3b8"/>
+<text x="8" y="59.0" font-size="12">max 15</text>
+<line x1="90" y1="175.14285714285714" x2="690" y2="175.14285714285714" stroke="#2563eb" stroke-width="3"/>
+<text x="590" y="167.14285714285714" font-size="12" fill="#1d4ed8">mean 6.147</text>
+<line x1="90" y1="190.71428571428572" x2="690" y2="190.71428571428572" stroke="#dc2626" stroke-dasharray="6 4"/>
+<text x="94" y="206.71428571428572" font-size="12" fill="#b91c1c">median 5</text>
+<text x="690" y="282" text-anchor="end" font-size="12">rpc</text>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300">
+<text x="90" y="28" font-size="16">lookup_star: duration (n=150)</text>
+<line x1="90" y1="245.0" x2="690" y2="245.0" stroke="#94a3b8"/>
+<text x="8" y="249.0" font-size="12">min 34</text>
+<line x1="90" y1="55.0" x2="690" y2="55.0" stroke="#94a3b8"/>
+<text x="8" y="59.0" font-size="12">max 721.7</text>
+<line x1="90" y1="238.76574512500724" x2="690" y2="238.76574512500724" stroke="#2563eb" stroke-width="3"/>
+<text x="590" y="230.76574512500724" font-size="12" fill="#1d4ed8">mean 56.56</text>
+<line x1="90" y1="240.73020518671424" x2="690" y2="240.73020518671424" stroke="#dc2626" stroke-dasharray="6 4"/>
+<text x="94" y="256.7302051867142" font-size="12" fill="#b91c1c">median 49.45</text>
+<text x="690" y="282" text-anchor="end" font-size="12">ms</text>
+</svg>

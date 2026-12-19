@@ -1,0 +1,7 @@
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.008s
+
+OK
+Analyzed 20 raw observations in 1 groups
+Results: /tmp/tmp45l_rfhf/analysis

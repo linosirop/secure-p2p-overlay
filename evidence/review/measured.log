@@ -1,0 +1,11 @@
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/star/trial-01
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/star/trial-02
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/star/trial-03
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/star/trial-04
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/star/trial-05
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/ring/trial-01
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/ring/trial-02
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/ring/trial-03
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/ring/trial-04
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/final17/results/measured/ring/trial-05
+Raw experiment data saved to /home/ivan/final17/results/measured

@@ -1,0 +1,217 @@
+{
+  "manifest": {
+    "commit": "166d6675c7ba8ec09ac26f60c2a0b9f45bdc1ce0",
+    "config_sha256": "f2d6a5a0284e127f40c550bb662fcf5b151b24d5a0dbd9cd1c71b2e809733678",
+    "seed": 20261202,
+    "started_at_utc": "2026-12-19T15:16:34.129Z",
+    "clock": "time.perf_counter; UTC wall clock for event timestamps",
+    "N": 20,
+    "k": 4,
+    "alpha": 3,
+    "R": 3,
+    "timeouts": {
+      "rpc_seconds": 10.0,
+      "process_seconds": 60
+    },
+    "bootstrap_scheme": "star",
+    "underlay": "127.0.0.1 loopback, one host",
+    "tools": {
+      "python": "3.12.3",
+      "cmake": "cmake version 3.28.3",
+      "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+      "node_binary": "/home/ivan/final17/build/overlay_node",
+      "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+    },
+    "seed_policy": "seed selects eligible real node pairs; node identities use OS randomness",
+    "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
+    "repetitions": 5,
+    "trial_manifests": [
+      {
+        "seed": 20261202,
+        "started_at_utc": "2026-12-19T15:16:34.129Z",
+        "config_sha256": "538eeeb34fdafba5f6247dd59b65377b0ce10f9e64794f7196445a59e266df2a",
+        "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+      },
+      {
+        "seed": 20261203,
+        "started_at_utc": "2026-12-19T15:16:35.068Z",
+        "config_sha256": "4f990e22746ba9cccfc7c5e0ea23d3367f7657b5b64092012f8065538f429fa4",
+        "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+      },
+      {
+        "seed": 20261204,
+        "started_at_utc": "2026-12-19T15:16:37.810Z",
+        "config_sha256": "171edff8e6f7ae379473b05a374d0b6b4d0f7a78e4184ff520736accca11a627",
+        "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+      },
+      {
+        "seed": 20261205,
+        "started_at_utc": "2026-12-19T15:16:40.712Z",
+        "config_sha256": "8e05047d8a30fb6d716aad6e889ca1338991f073cd52f12f0c56f0c5ef798318",
+        "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+      },
+      {
+        "seed": 20261206,
+        "started_at_utc": "2026-12-19T15:16:44.297Z",
+        "config_sha256": "d456da8e87377275b991df237fafd0f36b149631fb39314b5885f4a5010a0a87",
+        "node_binary_sha256": "e3185e4a5ea93787f911d89ffe4a1868dfde1fdf3b4f1a7b1854ea3f1353056c"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "scenario": "join_star",
+      "metric": "contacts",
+      "unit": "contacts",
+      "n": 95,
+      "min": 1.0,
+      "max": 4.0,
+      "median": 4.0,
+      "mean": 3.6842105263157894,
+      "p95": 4.0
+    },
+    {
+      "scenario": "join_star",
+      "metric": "duration",
+      "unit": "ms",
+      "n": 95,
+      "min": 11.779460999946423,
+      "max": 80.63243899994177,
+      "median": 36.15549000005558,
+      "mean": 38.696069147369215,
+      "p95": 64.91521149999926
+    },
+    {
+      "scenario": "join_star",
+      "metric": "found",
+      "unit": "bool",
+      "n": 95,
+      "min": 0.0,
+      "max": 0.0,
+      "median": 0.0,
+      "mean": 0.0,
+      "p95": 0.0
+    },
+    {
+      "scenario": "join_star",
+      "metric": "iterations",
+      "unit": "round",
+      "n": 95,
+      "min": 0.0,
+      "max": 5.0,
+      "median": 2.0,
+      "mean": 1.7578947368421052,
+      "p95": 3.0
+    },
+    {
+      "scenario": "join_star",
+      "metric": "rpc_count",
+      "unit": "rpc",
+      "n": 95,
+      "min": 1.0,
+      "max": 10.0,
+      "median": 5.0,
+      "mean": 4.873684210526315,
+      "p95": 7.0
+    },
+    {
+      "scenario": "join_star",
+      "metric": "success",
+      "unit": "bool",
+      "n": 95,
+      "min": 1.0,
+      "max": 1.0,
+      "median": 1.0,
+      "mean": 1.0,
+      "p95": 1.0
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "contacts",
+      "unit": "contacts",
+      "n": 150,
+      "min": 4.0,
+      "max": 4.0,
+      "median": 4.0,
+      "mean": 4.0,
+      "p95": 4.0
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "duration",
+      "unit": "ms",
+      "n": 150,
+      "min": 33.99776699995982,
+      "max": 721.7421560000048,
+      "median": 49.453174500058594,
+      "mean": 56.56394494665695,
+      "p95": 74.44273869999724
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "found",
+      "unit": "bool",
+      "n": 150,
+      "min": 1.0,
+      "max": 1.0,
+      "median": 1.0,
+      "mean": 1.0,
+      "p95": 1.0
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "iterations",
+      "unit": "round",
+      "n": 150,
+      "min": 2.0,
+      "max": 3.0,
+      "median": 2.0,
+      "mean": 2.06,
+      "p95": 3.0
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "multi_hop",
+      "unit": "bool",
+      "n": 150,
+      "min": 1.0,
+      "max": 1.0,
+      "median": 1.0,
+      "mean": 1.0,
+      "p95": 1.0
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "rpc_count",
+      "unit": "rpc",
+      "n": 150,
+      "min": 6.0,
+      "max": 9.0,
+      "median": 6.0,
+      "mean": 6.166666666666667,
+      "p95": 8.099999999999966
+    },
+    {
+      "scenario": "lookup_star",
+      "metric": "success",
+      "unit": "bool",
+      "n": 150,
+      "min": 1.0,
+      "max": 1.0,
+      "median": 1.0,
+      "mean": 1.0,
+      "p95": 1.0
+    },
+    {
+      "scenario": "routing_star",
+      "metric": "contacts",
+      "unit": "contacts",
+      "n": 100,
+      "min": 6.0,
+      "max": 16.0,
+      "median": 11.0,
+      "mean": 11.36,
+      "p95": 15.0
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+star n 150 min_nonfull 20 rpc_min_max 6 9 rounds_min_max 2 3 median_ms 47.8
+ring n 150 min_nonfull 20 rpc_min_max 6 9 rounds_min_max 2 3 median_ms 48.63

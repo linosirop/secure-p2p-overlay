@@ -1,0 +1,15 @@
+scenario,metric,unit,n,min,max,median,mean,p95
+join_ring,contacts,contacts,95,1.0,4.0,4.0,3.6842105263157894,4.0
+join_ring,duration,ms,95,11.99735399995916,132.76430900009473,40.00754399999096,44.3574861263139,74.84222840005259
+join_ring,found,bool,95,0.0,0.0,0.0,0.0,0.0
+join_ring,iterations,round,95,0.0,6.0,2.0,2.0842105263157893,4.0
+join_ring,rpc_count,rpc,95,1.0,15.0,5.0,6.147368421052631,11.0
+join_ring,success,bool,95,1.0,1.0,1.0,1.0,1.0
+lookup_ring,contacts,contacts,150,4.0,4.0,4.0,4.0,4.0
+lookup_ring,duration,ms,150,35.84323799998401,115.67060400000173,51.3393559999713,53.59017356000171,78.60768839999535
+lookup_ring,found,bool,150,1.0,1.0,1.0,1.0,1.0
+lookup_ring,iterations,round,150,2.0,3.0,2.0,2.026666666666667,2.0
+lookup_ring,multi_hop,bool,150,1.0,1.0,1.0,1.0,1.0
+lookup_ring,rpc_count,rpc,150,6.0,9.0,6.0,6.08,6.0
+lookup_ring,success,bool,150,1.0,1.0,1.0,1.0,1.0
+routing_ring,contacts,contacts,100,8.0,14.0,12.0,11.46,13.0
