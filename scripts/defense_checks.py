@@ -120,10 +120,15 @@ try:
            "found=true" in lab.call("b","find-node","auto",lab.ids["u"]),"16 new identity")
     setval("record_ttl_seconds",120)
     expiry, _ = publish("shortttl")
-    published = time.monotonic()
+    published = time.time()
+    print("published before unix", published, "TTL 120 s",flush=True)
+    deadline = time.monotonic()+240
     if not fetch(expiry):
         raise RuntimeError("TTL record absent before expiry")
-    time.sleep(max(0,123-(time.monotonic()-published)))
+    while time.time() < published + 121:
+        if time.monotonic() >= deadline: raise TimeoutError("wall clock did not advance")
+        time.sleep(1)
+    print("expiry check unix",time.time(),flush=True)
     verify(not fetch(expiry),"15 expired record")
 finally:
     for n in list(lab.procs):
