@@ -1,0 +1,102 @@
+"""Validate the archived run without WSL. Generate CSV and SVG from raw data."""
+from collections import defaultdict
+from pathlib import Path
+import csv
+import hashlib
+import json
+import statistics
+import sys
+import re
+from audit_lookups import audit
+
+base = Path(sys.argv[1]) if len(sys.argv)>1 else Path("evidence/final")
+data = defaultdict(list)
+
+
+def check(test, why):
+    if not test:
+        raise ValueError(why)
+
+
+def rows(path):
+    return [json.loads(r) for r in path.read_text(encoding="utf-8").splitlines()]
+
+
+for scheme in ["star","ring","tree","multi-seed"]:
+    paths = sorted((base/"four"/scheme).glob("trial-*"))
+    check(len(paths)==5, scheme)
+    for path in paths:
+        samples, nonfull = audit(path)
+        check(len(samples)==30 and nonfull>=16,path)
+        config = (path/"effective-configs.json").read_bytes()
+        manifest = json.loads((path/"manifest.json").read_text())
+        check(hashlib.sha256(config).hexdigest()==manifest["config_sha256"],path)
+        check(len(json.loads(config))==manifest["N"]==20,path)
+        checks = rows(path/"convergence.jsonl")
+        a,b = checks[-2:]
+        check(b["stable"] and abs(b["total"]-a["total"])<=a["total"]*.1,path)
+        for group in (a,b):
+            check(len(group["checks"])==20 and sum(
+                q["ok"] and "found=true" in q["stdout"] and "contact="+q["target"]+" endpoint=" in q["stdout"]
+                for q in group["checks"])>=19,path)
+        check([(x["source"],x["target"]) for x in a["checks"]]==
+              [(x["source"],x["target"]) for x in b["checks"]],path)
+        data["cold_s/"+scheme].append(b["elapsed"])
+        for rpc, rounds, ms in samples:
+            data["rpc/"+scheme].append(rpc)
+            data["rounds/"+scheme].append(rounds)
+            data["lookup_ms/"+scheme].append(ms)
+
+lab = base/"lab"
+events = [r["event"] for r in rows(lab/"events.jsonl")]
+check(events[-1]=="COMPLETE","unfinished lab run")
+capture=(lab/"relay.pcap").read_bytes()
+check(len(capture)>1024 and b"CONTROL-PANIN" not in capture,"pcap")
+check(any("delay 3ms" in s and "Sent" in s for s in events),"delay")
+check(any("loss 0.5%" in s and "Sent" in s for s in events),"loss")
+check(any("action drop" in s and "Sent" in s for s in events),"filter")
+check((lab/"maintenance.log").read_text().count("republish complete")>=2,"republish")
+hist = {r["message_id"]:r["text"] for r in rows(lab/"history.jsonl")}
+for obs in rows(lab/"observations.jsonl"):
+    value=obs["value"]
+    if obs["metric"]=="message_ms":
+        check(hist[obs["id"]]==f'CONTROL-PANIN-9f2ad7-{obs["case"]}-{obs["seed"]}-{obs["index"]}',obs)
+        data["ms/"+obs["case"]].append(value)
+    elif obs["metric"]=="goodput_Bps":
+        size=obs["size"]
+        check(abs(value-size*1e9/obs["elapsed_ns"])<.001,obs)
+        import random
+        check(hashlib.sha256(random.Random(101+obs["index"]).randbytes(size)).hexdigest()==obs["sha256"],obs)
+        data["MiB_s/"+str(size)].append(value/1048576)
+        data["extra_percent/"+str(size)].append(100*(1-size/obs["tx_bytes"]))
+    elif obs["metric"]=="build":
+        data["build_ms/"+obs["strategy"]].append(value)
+for case,n in {"warm":30,"loss":30,"delay":30,"rating":150,"random":150}.items():
+    check(len(data["ms/"+case])==n,case)
+for size in ("65536","524288"):
+    check(len(data["MiB_s/"+size])==5,size)
+
+for path in sorted(base.glob("recovery-*")):
+    times = json.loads((path/"timing.json").read_text())
+    for k,v in times.items():
+        data[k].append(v)
+
+with (base/"summary.csv").open("w",newline="",encoding="utf-8") as file:
+    writer=csv.writer(file)
+    writer.writerow(["metric","n","min","max","median","mean","p95"])
+    for k,v in sorted(data.items()):
+        stats=[round(f(v),4) for f in (min,max,statistics.median,statistics.mean)]
+        p95=round(statistics.quantiles(v,n=100,method="inclusive")[94],4) if len(v)>=20 else ""
+        writer.writerow([k,len(v),*stats,p95])
+svg=['<svg xmlns="http://www.w3.org/2000/svg" width="840" height="370" font-family="sans-serif" font-size="17">','<rect width="100%" height="100%" fill="white"/>']
+for i,(title,keys) in enumerate([("Медиана холодного запуска, с",["cold_s/"+s for s in ("star","ring","tree","multi-seed")]),
+                                ("Медиана доставки, мс",["ms/"+s for s in ("warm","delay","loss","random","rating")])]):
+    x=20+415*i
+    svg.append(f'<text x="{x}" y="35" font-weight="bold">{title}</text>')
+    m=max(statistics.median(data[k]) for k in keys)
+    for j,key in enumerate(keys):
+        y=65+j*57
+        v=statistics.median(data[key])
+        svg.append(f'<text x="{x}" y="{y+17}">{key.split("/")[1]}</text><rect x="{x+100}" y="{y}" width="{205*v/m}" height="22" fill="#116c78"/><text x="{x+318}" y="{y+17}">{v:.2f}</text>')
+(base/"summary.svg").write_text("".join(svg)+"</svg>",encoding="utf-8")
+print("Verified 20 networks, 600 lookup traces, 10 files and message history.")

@@ -141,6 +141,7 @@ def execute(line):
     elif cmd=='restart' and mid:
         stop('e')
         start('e')
+        join('e')
         build()
         send(phrase,True)
     elif cmd=='security': sp.run(['build/security_tests'],check=True)
