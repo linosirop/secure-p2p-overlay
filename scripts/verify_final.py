@@ -57,7 +57,9 @@ check(any("loss 0.5%" in s and "Sent" in s for s in events),"loss")
 check(any("action drop" in s and "Sent" in s for s in events),"filter")
 check((lab/"maintenance.log").read_text().count("republish complete")>=2,"republish")
 hist = {r["message_id"]:r["text"] for r in rows(lab/"history.jsonl")}
-for obs in rows(lab/"observations.jsonl"):
+observations = rows(lab/"observations.jsonl")
+builds=[r for r in observations if r["metric"]=="build"]
+for obs in observations:
     value=obs["value"]
     if obs["metric"]=="message_ms":
         check(hist[obs["id"]]==f'CONTROL-PANIN-9f2ad7-{obs["case"]}-{obs["seed"]}-{obs["index"]}',obs)
@@ -70,7 +72,10 @@ for obs in rows(lab/"observations.jsonl"):
         data["MiB_s/"+str(size)].append(value/1048576)
         data["extra_percent/"+str(size)].append(100*(1-size/obs["tx_bytes"]))
     elif obs["metric"]=="build":
-        data["build_ms/"+obs["strategy"]].append(value)
+        if obs is builds[0] or obs is builds[-1]:
+            data["build_ms/control"].append(value)
+        else:
+            data["build_ms/"+obs["strategy"]].append(value)
 for case,n in {"warm":30,"loss":30,"delay":30,"rating":150,"random":150}.items():
     check(len(data["ms/"+case])==n,case)
 for size in ("65536","524288"):
