@@ -10,7 +10,6 @@ import json
 import os
 import random
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -103,8 +102,10 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
         name = f"node-{index:02d}"
         config = dict(base_config)
         config["port"] = available_port()
+        while config["port"] in ports:
+            config["port"] = available_port()
         config["state_dir"] = str((run_dir / "state" / name).resolve())
-        config["timeout_seconds"] = min(float(config.get("timeout_seconds", 2)), 2.0)
+        config["timeout_seconds"] = 10
         path = run_dir / "configs" / f"{name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -168,7 +169,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 result = run_cli(node, config_paths[index], "find-node", str(ports[bootstrap]), identities[index])
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 match = re.search(r"rpc_count=(\d+) iterations=(\d+) contacts=(\d+) found=(true|false)", result.stdout)
-                success = result.returncode == 0 and match is not None
+                success = result.returncode == 0 and match is not None and int(match.group(3)) > 0
                 trial = f"seed-{seed}-join-{index:02d}"
                 append_observation(writer, trial, f"join_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"join_{scheme}", "duration", elapsed_ms, "ms")
@@ -181,14 +182,28 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                     "node_index": index, "target_node_id": identities[index], "returncode": result.returncode,
                     "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
 
+                if not success:
+                    raise RuntimeError(f"join failed: {result.stderr}")
+
+            snapshots = load_routing_snapshots(config_paths, nodes)
+            (run_dir / "before.json").write_text(json.dumps(snapshots))
+            failures = []
+            seen_pairs = set()
             for lookup_index in range(lookups):
-                initiator = lookup_index % nodes
-                bootstrap = 0 if scheme == "star" else (initiator - 1) % nodes
-                target = f"{rng.getrandbits(256):064x}"
-                while target in identities:
-                    target = f"{rng.getrandbits(256):064x}"
+                before = load_routing_snapshots(config_paths, nodes)
+                pairs = []
+                for i, snap in enumerate(before):
+                    known = {c["id"] for bucket in snap["buckets"] for c in bucket["contacts"]}
+                    if known:
+                        pairs.extend((i, t) for t in identities if t != identities[i] and t not in known)
+                if not pairs:
+                    raise RuntimeError("no eligible real targets")
+                initiator, target = rng.choice([pair for pair in pairs if pair not in seen_pairs] or pairs)
+                seen_pairs.add((initiator, target))
+                table = before[initiator]
+                initial = [c["id"] for bucket in table["buckets"] for c in bucket["contacts"]]
                 started = time.perf_counter()
-                result = run_cli(node, config_paths[initiator], "find-node", str(ports[bootstrap]), target)
+                result = run_cli(node, config_paths[initiator], "find-node", "auto", target)
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 match = re.search(
                     r"lookup target=[0-9a-f]{64} rpc_count=(\d+) iterations=(\d+) "
@@ -197,7 +212,16 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 iterations = int(match.group(2)) if match else 0
                 contacts = int(match.group(3)) if match else 0
                 found = match.group(4) == "true" if match else False
-                success = result.returncode == 0 and contacts > 0
+                responses = re.findall(r"^peer=(\w+) round=(\d+) returned=([0-9a-f,]+)", result.stdout, re.M)
+                peers = [peer for peer, _, _ in responses]
+                learned = any(peer != target and target in returned.split(",")
+                              and any(p == target and int(r) > int(round_no) for p,r,_ in responses)
+                              for peer,round_no,returned in responses)
+                success = (result.returncode == 0 and found and target not in initial and learned
+                           and len(peers) == len(set(peers)) and peers[0] in initial
+                           and f"contact={target} endpoint=" in result.stdout)
+                if not success:
+                    failures.append(lookup_index)
                 trial = f"seed-{seed}-lookup-{lookup_index:03d}"
                 append_observation(writer, trial, f"lookup_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"lookup_{scheme}", "rpc_count", rpc_count, "rpc")
@@ -205,9 +229,9 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 append_observation(writer, trial, f"lookup_{scheme}", "contacts", contacts, "contacts")
                 append_observation(writer, trial, f"lookup_{scheme}", "found", int(found), "bool")
                 append_observation(writer, trial, f"lookup_{scheme}", "duration", elapsed_ms, "ms")
-                append_observation(writer, trial, f"lookup_{scheme}", "multi_hop", int(rpc_count > 1), "bool")
+                append_observation(writer, trial, f"lookup_{scheme}", "multi_hop", int(learned), "bool")
                 traces.write(json.dumps({"trial_id": trial, "initiator_index": initiator,
-                    "bootstrap_index": bootstrap, "target_node_id": target, "returncode": result.returncode,
+                    "initial_contacts": initial, "queried": peers, "target_node_id": target, "returncode": result.returncode,
                     "rpc_count": rpc_count, "contacts": contacts, "elapsed_ms": elapsed_ms,
                     "iterations": iterations, "found": found,
                     "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
@@ -218,7 +242,9 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                                    "contacts", snapshot["total_contacts"], "contacts")
             (run_dir / "routing-snapshots.json").write_text(
                 json.dumps(snapshots, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"{scheme}: {nodes} nodes, {lookups} random-target lookups; data: {run_dir}")
+        if failures:
+            raise RuntimeError(f"{scheme}: failed real-target lookups {failures}, traces in {run_dir}")
+        print(f"{scheme}: {nodes} nodes, {lookups} real-target lookups; data: {run_dir}")
     finally:
         for process in reversed(processes):
             if process.poll() is None:
@@ -266,17 +292,7 @@ def main() -> int:
         for repetition in range(args.repetitions):
             seed = args.seed + repetition
             trial_dir = scheme_dir / f"trial-{repetition + 1:02d}"
-            for attempt in range(3):
-                try:
-                    run_topology(node, base_config, trial_dir, scheme, args.nodes, args.lookups, seed)
-                    break
-                except (OSError, RuntimeError, TimeoutError):
-                    if attempt == 2:
-                        raise
-                    print(f"retrying {scheme} trial {repetition + 1} after transient startup failure",
-                          file=sys.stderr)
-                    shutil.rmtree(trial_dir, ignore_errors=True)
-                    time.sleep(0.5)
+            run_topology(node, base_config, trial_dir, scheme, args.nodes, args.lookups, seed)
             trial_manifests.append(json.loads((trial_dir / "manifest.json").read_text(encoding="utf-8")))
             with (trial_dir / "observations.csv").open(newline="", encoding="utf-8") as source:
                 combined_rows.extend(csv.DictReader(source))

@@ -98,18 +98,15 @@ done
 [[ -n "$keeper_name" ]]
 printf 'selected_keeper=%s id=%s\n' "$keeper_name" "$(id_for "$keeper_name")" | tee "$run_dir/keeper.log"
 
-query_name=b
-[[ "$keeper_name" == b ]] && query_name=c
-[[ "$keeper_name" == c ]] && query_name=b
-[[ "$keeper_name" == d ]] && query_name=b
+query_name=c
 "$node" "$run_dir/$query_name.json" find-value "$port_a" "$record_key" >"$run_dir/find-before-failure.log"
-grep -q "record_key=$record_key" "$run_dir/find-before-failure.log"
+grep -Eq "^record_key=$record_key owner=$node_c_id sequence=[0-9]+$" "$run_dir/find-before-failure.log"
 
 kill "${pids[$keeper_name]}" 2>/dev/null || true
 wait "${pids[$keeper_name]}" 2>/dev/null || true
 unset "pids[$keeper_name]"
 "$node" "$run_dir/$query_name.json" find-value "$port_a" "$record_key" >"$run_dir/find-after-keeper-failure.log"
-grep -q "record_key=$record_key" "$run_dir/find-after-keeper-failure.log"
+grep -Eq "^record_key=$record_key owner=$node_c_id sequence=[0-9]+$" "$run_dir/find-after-keeper-failure.log"
 
 bootstrap_after=
 for candidate in b c d; do
@@ -123,10 +120,10 @@ done
 kill "${pids[a]}" 2>/dev/null || true
 wait "${pids[a]}" 2>/dev/null || true
 unset 'pids[a]'
-"$node" "$run_dir/$query_name.json" find-node "$(port_for "$bootstrap_after")" "$(id_for "$query_name")" >"$run_dir/find-node-after-bootstrap-failure.log"
-grep -q "found=" "$run_dir/find-node-after-bootstrap-failure.log"
-"$node" "$run_dir/$query_name.json" find-value "$(port_for "$bootstrap_after")" "$record_key" >"$run_dir/find-value-after-bootstrap-failure.log"
-grep -q "record_key=$record_key" "$run_dir/find-value-after-bootstrap-failure.log"
+"$node" "$run_dir/$query_name.json" find-node auto "$(id_for "$bootstrap_after")" >"$run_dir/find-node-after-bootstrap-failure.log"
+grep -q "found=true" "$run_dir/find-node-after-bootstrap-failure.log"
+"$node" "$run_dir/$query_name.json" find-value auto "$record_key" >"$run_dir/find-value-after-bootstrap-failure.log"
+grep -Eq "^record_key=$record_key owner=$node_c_id sequence=[0-9]+$" "$run_dir/find-value-after-bootstrap-failure.log"
 echo "DHT demo passed: bootstrap discovery, three STORE replicas, and FIND_VALUE after keeper failure"
 echo "DHT demo passed: FIND_NODE and FIND_VALUE after bootstrap failure"
 echo "Logs: $run_dir"

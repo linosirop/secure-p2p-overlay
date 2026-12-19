@@ -61,7 +61,7 @@ kill "${pids[b]}" 2>/dev/null || true
 wait "${pids[b]}" 2>/dev/null || true
 unset 'pids[b]'
 "$node" "$run_dir/c.json" find-node "$port_a" "$node_b_id" >"$run_dir/lookup.log" 2>"$run_dir/lookup.err"
-grep -q "found=" "$run_dir/lookup.log"
+grep -q "found=false" "$run_dir/lookup.log"
 grep -q "FIND_NODE peer failed" "$run_dir/lookup.err"
 echo "DHT candidate failure demo passed: lookup removed an unavailable candidate"
 echo "Logs: $run_dir"

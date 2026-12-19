@@ -71,6 +71,7 @@ struct NodeState {
     RoutingTable routing;
     Contact self;
     std::mutex routing_mutex;
+    std::mutex snapshot_mutex;
     RecordStore records;
     std::mutex tunnels_mutex;
     std::map<TunnelId, TunnelRoute> tunnels;
@@ -172,6 +173,7 @@ bool probe_contact(const Config& config, const Contact& contact) {
 }
 
 void write_routing_snapshot(const std::shared_ptr<NodeState>& state) {
+    std::lock_guard snapshot_lock(state->snapshot_mutex);
     nlohmann::json snapshot{{"node_id", node_id_hex(state->self.id)},
                             {"bucket_count", RoutingTable::bucket_count},
                             {"total_contacts", 0},
@@ -183,7 +185,7 @@ void write_routing_snapshot(const std::shared_ptr<NodeState>& state) {
         for (std::size_t index = 0; index < buckets.size(); ++index) {
             nlohmann::json entries = nlohmann::json::array();
             for (const auto& contact : buckets[index]) {
-                entries.push_back({{"id", node_id_hex(contact.id)},
+                entries.push_back({{"id", node_id_hex(contact.id)}, {"key", contact.public_key},
                                    {"host", contact.host}, {"port", contact.port}});
             }
             snapshot["buckets"].push_back({{"index", index}, {"contacts", std::move(entries)}});
@@ -206,7 +208,7 @@ void write_routing_snapshot(const std::shared_ptr<NodeState>& state) {
 }
 
 void remember_contact(const Config& config, const std::shared_ptr<NodeState>& state,
-                      const Contact& contact) {
+                      const Contact& contact, bool persist = true) {
     InsertResult result;
     {
         std::lock_guard lock(state->routing_mutex);
@@ -214,7 +216,7 @@ void remember_contact(const Config& config, const std::shared_ptr<NodeState>& st
             return probe_contact(config, oldest);
         });
     }
-    write_routing_snapshot(state);
+    if (persist) write_routing_snapshot(state);
     if (result.status == InsertStatus::replaced_unresponsive) {
         std::osyncstream(std::cout) << "routing replaced unresponsive contact="
                                     << node_id_hex(result.probed->id) << " with="
@@ -236,7 +238,8 @@ Frame tunnel_rpc(const Config& config, const Contact& peer, Frame request,
     if (!response || response->flags != response_flag || response->id != request.id ||
         (response->kind != Kind::tunnel_build_ok && response->kind != Kind::tunnel_build_fail &&
          response->kind != Kind::tunnel_close_ok &&
-         response->kind != Kind::tunnel_ack)) {
+         response->kind != Kind::tunnel_ack &&
+         !(request.kind == Kind::ping && response->kind == Kind::pong))) {
         throw ProtocolError("invalid tunnel response");
     }
     return std::move(*response);
@@ -258,7 +261,19 @@ void serve_client(tcp::socket socket, const Config& config,
             log_frame("received", *frame);
             if (frame->flags != 0) throw ProtocolError("request flags must be zero");
             if (frame->kind == Kind::ping) {
-                decode_text(frame->payload);
+                const auto text = decode_text(frame->payload);
+                if (text == "public-binding-v1") {
+                    const auto box = state->identity.box_public_key();
+                    const auto signature = state->identity.sign(tunnel_key_binding_message(box));
+                    frame->payload = encode_text(nlohmann::json{{"box", box}, {"signature", signature}}.dump());
+                } else if (text.starts_with("learn-v1 ")) {
+                    if (session.peer_id != state->self.id) throw ProtocolError("local control only");
+                    const auto body = text.substr(9);
+                    for (auto& c : decode_find_node_response(Bytes(body.begin(), body.end()))) {
+                        remember_contact(config, state, c, false);
+                    }
+                    write_routing_snapshot(state);
+                }
                 frame->kind = Kind::pong;
                 frame->flags = response_flag;
                 send_protected(std::move(*frame));
@@ -278,11 +293,12 @@ void serve_client(tcp::socket socket, const Config& config,
                 {
                     remember_contact(config, state, *request.requester);
                     std::lock_guard lock(state->routing_mutex);
-                    closest = state->routing.closest(request.target, config.bucket_size - 1);
+                    closest = state->routing.closest(request.target, config.bucket_size);
                 }
                 std::erase_if(closest, [&](const Contact& contact) {
                     return contact.id == request.requester->id;
                 });
+                if (closest.size() == config.bucket_size) closest.pop_back();
                 closest.push_back(state->self);
                 std::sort(closest.begin(), closest.end(), [&](const Contact& left, const Contact& right) {
                     return closer_to(request.target, left.id, right.id);
@@ -315,11 +331,12 @@ void serve_client(tcp::socket socket, const Config& config,
                 if (!response.record) {
                     {
                         std::lock_guard lock(state->routing_mutex);
-                        response.contacts = state->routing.closest(request.key, config.bucket_size - 1);
+                        response.contacts = state->routing.closest(request.key, config.bucket_size);
                     }
                     std::erase_if(response.contacts, [&](const Contact& contact) {
                         return contact.id == request.requester.id;
                     });
+                    if (response.contacts.size() == config.bucket_size) response.contacts.pop_back();
                     response.contacts.push_back(state->self);
                     std::sort(response.contacts.begin(), response.contacts.end(),
                         [&](const Contact& left, const Contact& right) {
@@ -567,7 +584,13 @@ std::vector<Contact> find_node_rpc(const Config& config, const Contact& requeste
         throw ProtocolError("invalid FIND_NODE response");
     }
     log_frame("received", *response);
-    return decode_find_node_response(response->payload);
+    auto contacts = decode_find_node_response(response->payload);
+    const auto peer = std::find_if(contacts.begin(), contacts.end(), [&](const Contact& c) {
+        return c.id == session.peer_id && c.public_key == session.peer_public_key;
+    });
+    if (peer == contacts.end()) throw ProtocolError("missing authenticated responder");
+    std::iter_swap(contacts.begin(), peer);
+    return contacts;
 }
 
 RecordStore::StoreStatus store_rpc(const Config& config,
@@ -627,40 +650,93 @@ FindValueResponse find_value_rpc(const Config& config, const Contact& requester,
     return result;
 }
 
-std::vector<Contact> discover_for_key(const Config& config, const Contact& self,
-                                      unsigned short bootstrap_port, const NodeId& key) {
-    RoutingTable candidates(self.id, config.bucket_size);
-    std::set<NodeId> queried;
-    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint,
-                           std::optional<NodeId> expected_peer = std::nullopt) {
-        for (const auto& contact : find_node_rpc(config, self, endpoint, key, expected_peer)) candidates.insert(contact);
+std::vector<Contact> local_contacts(const Config& config) {
+    std::ifstream input(config.state_dir / "routing-state.json");
+    if (!input) return {};
+    const auto snapshot = nlohmann::json::parse(input);
+    std::vector<Contact> result;
+    for (const auto& bucket : snapshot.at("buckets")) {
+        for (const auto& entry : bucket.at("contacts")) {
+            result.push_back({node_id_from_hex(entry.at("id").get<std::string>()),
+                entry.at("key").get<PublicKey>(), entry.at("host").get<std::string>(),
+                entry.at("port").get<unsigned short>()});
+        }
+    }
+    return result;
+}
+
+void learn_locally(const Config& config, const Contact& self, const std::vector<Contact>& learned) {
+    if (learned.empty()) return;
+    const auto bytes = encode_find_node_response(learned);
+    Frame req{Kind::ping, {}, encode_text("learn-v1 " + std::string(bytes.begin(), bytes.end()))};
+    tunnel_rpc(config, self, std::move(req), self.id);
+}
+
+struct Search {
+    std::vector<Contact> nearest;
+    std::size_t rpc = 0;
+    std::size_t rounds = 0;
+};
+
+Search search_nodes(const Config& config, const Contact& self, unsigned short bootstrap,
+                    const NodeId& target) {
+    Search result;
+    std::map<NodeId, Contact> frontier;
+    std::set<NodeId> queried{self.id};
+    auto add = [&](const Contact& peer) {
+        if (!queried.contains(peer.id)) frontier.emplace(peer.id, peer);
     };
-    learn({config.host, bootstrap_port});
-    for (std::size_t round = 0; round < 64; ++round) {
+    auto accept = [&](const std::vector<Contact>& reply) {
+        const auto& peer = reply.front();
+        queried.insert(peer.id);
+        if (peer.id != self.id) result.nearest.push_back(peer);
+        std::cout << "peer=" << node_id_hex(peer.id) << " round=" << result.rounds << " returned=";
+        for (const auto& item : reply) {
+            add(item);
+            std::cout << node_id_hex(item.id) << ',';
+        }
+        std::cout << '\n';
+    };
+    if (bootstrap) {
+        ++result.rpc;
+        accept(find_node_rpc(config, self, {config.host, bootstrap}, target));
+    } else {
+        for (const auto& c : local_contacts(config)) add(c);
+    }
+    const auto closer = [&](const Contact& a, const Contact& b) {
+        return closer_to(target, a.id, b.id);
+    };
+    while (!frontier.empty() && result.rounds < 64) {
+        if (target != self.id && queried.contains(target) &&
+            std::any_of(result.nearest.begin(), result.nearest.end(),
+                        [&](const auto& c) { return c.id == target; })) break;
+        ++result.rounds;
         std::vector<Contact> batch;
-        for (const auto& contact : candidates.closest(key, candidates.size())) {
-            if (!queried.contains(contact.id)) batch.push_back(contact);
-            if (batch.size() == config.alpha) break;
+        for (const auto& [id, c] : frontier) batch.push_back(c);
+        std::sort(batch.begin(), batch.end(), closer);
+        if (batch.size() > config.alpha) batch.resize(config.alpha);
+        std::vector<std::future<std::vector<Contact>>> pending;
+        for (const auto& c : batch) {
+            queried.insert(c.id);
+            frontier.erase(c.id);
+            ++result.rpc;
+            pending.push_back(std::async(std::launch::async, [&, c] {
+                return find_node_rpc(config, self, {boost::asio::ip::make_address(c.host), c.port},
+                                     target, c.id);
+            }));
         }
-        if (batch.empty()) break;
-        std::vector<std::pair<Contact, std::future<std::vector<Contact>>>> pending;
-        for (const auto& contact : batch) {
-            queried.insert(contact.id);
-            pending.emplace_back(contact, std::async(std::launch::async,
-                [&, contact] {
-                    return find_node_rpc(config, self,
-                        {boost::asio::ip::make_address(contact.host), contact.port}, key, contact.id);
-                }));
-        }
-        for (auto& [contact, response] : pending) {
+        for (std::size_t i = 0; i < batch.size(); ++i) {
             try {
-                for (auto& discovered : response.get()) candidates.insert(std::move(discovered));
-            } catch (const std::exception&) {
-                candidates.remove(contact.id);
+                accept(pending[i].get());
+            } catch (const std::exception& e) {
+                std::cerr << "FIND_NODE peer failed: " << node_id_hex(batch[i].id) << ' ' << e.what() << '\n';
             }
         }
     }
-    return candidates.closest(key, candidates.size());
+    std::sort(result.nearest.begin(), result.nearest.end(), closer);
+    if (result.nearest.size() > config.bucket_size) result.nearest.resize(config.bucket_size);
+    learn_locally(config, self, result.nearest);
+    return result;
 }
 
 void publish_record(const Config& config, unsigned short bootstrap_port,
@@ -669,7 +745,7 @@ void publish_record(const Config& config, unsigned short bootstrap_port,
     const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
     const auto record = make_node_record(identity, {{self.host, self.port}}, current_seconds(),
                                          std::chrono::seconds{config.record_ttl}, std::move(alias));
-    const auto contacts = discover_for_key(config, self, bootstrap_port, record.key());
+    const auto contacts = search_nodes(config, self, bootstrap_port, record.key()).nearest;
     const auto count = std::min(config.replication_factor, contacts.size());
     std::size_t acknowledgements = 0;
     for (std::size_t index = 0; index < count; ++index) {
@@ -709,10 +785,15 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
         -> std::optional<NodeRecord> {
         auto response = find_value_rpc(config, self, endpoint, key, expected_peer);
         ++rpc_count;
-        for (const auto& contact : response.contacts) candidates.insert(contact);
+        for (const auto& contact : response.contacts) {
+            if (contact.port == bootstrap_port && contact.host == config.host.to_string()) queried.insert(contact.id);
+            candidates.insert(contact);
+        }
         return response.record;
     };
-    if (auto record = ask({config.host, bootstrap_port})) {
+    if (!bootstrap_port) {
+        for (const auto& c : local_contacts(config)) candidates.insert(c);
+    } else if (auto record = ask({config.host, bootstrap_port})) {
         std::cout << "record_key=" << node_id_hex(record->key()) << " owner="
                   << node_id_hex(record->node_id) << " sequence=" << record->sequence_number << '\n';
         return;
@@ -758,46 +839,10 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
 void lookup_node(const Config& config, unsigned short bootstrap_port, const NodeId& target) {
     const auto identity = Identity::load_or_create(config.state_dir);
     const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
-    RoutingTable candidates(identity.node_id(), config.bucket_size);
-    std::set<NodeId> queried;
-    std::size_t rpc_count = 0;
-    std::size_t iterations = 0;
-    const auto learn = [&](const boost::asio::ip::tcp::endpoint& endpoint,
-                           std::optional<NodeId> expected_peer = std::nullopt) {
-        const auto contacts = find_node_rpc(config, self, endpoint, target, expected_peer);
-        ++rpc_count;
-        for (const auto& contact : contacts) candidates.insert(contact);
-    };
-
-    learn({config.host, bootstrap_port});
-    for (std::size_t round = 0; round < 64; ++round) {
-        std::vector<Contact> batch;
-        for (const auto& contact : candidates.closest(target, candidates.size())) {
-            if (!queried.contains(contact.id)) batch.push_back(contact);
-            if (batch.size() == config.alpha) break;
-        }
-        if (batch.empty()) break;
-        ++iterations;
-        std::vector<std::pair<Contact, std::future<std::vector<Contact>>>> pending;
-        for (const auto& contact : batch) {
-            queried.insert(contact.id);
-            ++rpc_count;
-            pending.emplace_back(contact, std::async(std::launch::async,
-                [&, contact] {
-                    return find_node_rpc(config, self,
-                        {boost::asio::ip::make_address(contact.host), contact.port}, target, contact.id);
-                }));
-        }
-        for (auto& [contact, response] : pending) {
-            try {
-                for (auto& discovered : response.get()) candidates.insert(std::move(discovered));
-            } catch (const std::exception& error) {
-                candidates.remove(contact.id);
-                std::osyncstream(std::cerr) << "FIND_NODE peer failed: " << error.what() << '\n';
-            }
-        }
-    }
-    const auto nearest = candidates.closest(target, config.bucket_size);
+    const auto search = search_nodes(config, self, bootstrap_port, target);
+    const auto& nearest = search.nearest;
+    const auto rpc_count = search.rpc;
+    const auto iterations = search.rounds;
     const bool found_target = std::any_of(nearest.begin(), nearest.end(),
         [&](const Contact& contact) { return contact.id == target; });
     std::cout << "lookup target=" << node_id_hex(target) << " rpc_count=" << rpc_count
@@ -1056,13 +1101,13 @@ int main(int argc, char** argv) {
         } else if (command == "ping" && argc == 5) {
             ping(load_config(argv[1]), port_from(argv[3]), argv[4]);
         } else if (command == "find-node" && argc == 5) {
-            lookup_node(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
+            lookup_node(load_config(argv[1]), (std::string_view(argv[3]) == "auto" ? 0 : port_from(argv[3])), node_id_from_hex(argv[4]));
         } else if (command == "publish" && (argc == 4 || argc == 5)) {
             std::optional<std::string> alias;
             if (argc == 5) alias = argv[4];
             publish_record(load_config(argv[1]), port_from(argv[3]), std::move(alias));
         } else if (command == "find-value" && argc == 5) {
-            lookup_value(load_config(argv[1]), port_from(argv[3]), node_id_from_hex(argv[4]));
+            lookup_value(load_config(argv[1]), (std::string_view(argv[3]) == "auto" ? 0 : port_from(argv[3])), node_id_from_hex(argv[4]));
         } else if (command == "build-tunnel" && argc == 4) {
             build_tunnel(load_config(argv[1]), argv[3]);
         } else if (command == "tunnel-send" && (argc == 6 || argc == 7)) {
