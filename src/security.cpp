@@ -134,6 +134,9 @@ Bytes server_signed_bytes(const Bytes& client_signed, std::span<const std::uint8
     append(data, public_key);
     append(data, ephemeral);
     append(data, nonce);
+    // Session ID commits to both nonces, both public key pairs and the client signature.
+    const auto sid = sha256(data);
+    append(data, sid);
     return data;
 }
 
@@ -237,6 +240,7 @@ ServerHandshake accept_client_hello(const Identity& identity, const Bytes& paylo
     const auto shared = x25519(ephemeral.get(), client_ephemeral);
     const auto transcript = transcript_bytes(client_signed, client_signature, server_signed, server_signature);
     auto session = key_directions(derive_keys(shared, transcript), false);
+    std::copy_n(server_signed.end()-32, 32, session.session_id.begin());
     session.peer_id = client_id;
     session.peer_public_key = client_public;
     return {response, std::move(session)};
@@ -275,6 +279,7 @@ SessionKeys finish_client_handshake(const Identity& identity, const ClientHandsh
     const auto transcript = transcript_bytes(state.signed_transcript, client_signature,
                                              server_signed, server_signature);
     auto session = key_directions(derive_keys(shared, transcript), true);
+    std::copy_n(server_signed.end()-32, 32, session.session_id.begin());
     session.peer_id = server_id;
     session.peer_public_key = server_public;
     return session;

@@ -2,6 +2,8 @@
 #include "dht_rpc.hpp"
 #include "security.hpp"
 #include "tunnel.hpp"
+#include "file_transfer.hpp"
+#include <random>
 
 #include <algorithm>
 #ifndef _WIN32
@@ -41,12 +43,16 @@ struct Config {
     int record_ttl;
     std::size_t pool_size, hops;
     int heartbeat_ms, tunnel_ttl;
+    int file_timeout, file_limit, refresh, republish, threshold;
+    std::string strategy;
+    unsigned seed;
 };
 
 struct NodeState {
     explicit NodeState(const Config& config)
         : identity(Identity::load_or_create(config.state_dir)),
           routing(identity.node_id(), config.bucket_size),
+          inbox(config.file_timeout),
           self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port},
           message_history_path(std::filesystem::path(config.state_dir) / "message-history.jsonl"),
           routing_snapshot_path(std::filesystem::path(config.state_dir) / "routing-state.json") {
@@ -74,6 +80,7 @@ struct NodeState {
 
     Identity identity;
     RoutingTable routing;
+    files::Receiver inbox;
     Contact self;
     std::mutex routing_mutex;
     std::mutex snapshot_mutex;
@@ -131,7 +138,13 @@ Config load_config(const char* path) {
             static_cast<std::size_t>(bounded_int(json.value("pool_size", 3), 16)),
             static_cast<std::size_t>(bounded_int(json.value("relay_count", 3), 16)),
             bounded_int(json.value("heartbeat_ms", 500), 60000),
-            bounded_int(json.value("tunnel_ttl", 600), 3600)};
+            bounded_int(json.value("tunnel_ttl", 600), 3600),
+            bounded_int(json.value("file_timeout_seconds", 60), 3600),
+            bounded_int(json.value("max_file_bytes", 8388608), 33554432),
+            bounded_int(json.value("refresh_seconds", 60), 3600),
+            bounded_int(json.value("republish_seconds", 60), 150),
+            bounded_int(json.value("failure_threshold", 1), 10),
+            json.value("strategy", "rating"), json.value("seed", 42u)};
 }
 
 std::string id_string(const RequestId& id) {
@@ -235,15 +248,30 @@ void remember_contact(const Config& config, const std::shared_ptr<NodeState>& st
 
 Frame tunnel_rpc(const Config& config, const Contact& peer, Frame request,
                  std::optional<NodeId> expected_peer = std::nullopt) {
-    boost::asio::io_context context;
-    tcp::socket socket(context);
-    connect(socket, {boost::asio::ip::make_address(peer.host), peer.port}, config.timeout);
-    const auto identity = Identity::load_or_create(config.state_dir);
-    auto session = client_handshake(socket, identity, config.version, config.limit,
-                                    config.timeout, expected_peer);
-    send(socket, protect_frame(request, session), config.version, config.limit, config.timeout);
-    auto response = receive(socket, config.version, config.limit, config.timeout);
-    if (response) *response = unprotect_frame(std::move(*response), session);
+    struct Link {
+        boost::asio::io_context context;
+        tcp::socket socket{context};
+        SessionKeys session;
+        std::chrono::steady_clock::time_point last{};
+    };
+    static thread_local std::unique_ptr<Link> cached;
+    const bool data = request.kind == Kind::tunnel_data && expected_peer.has_value();
+    auto link = data ? std::move(cached) : nullptr;
+    if (!link || link->session.peer_id != peer.id ||
+        std::chrono::steady_clock::now()-link->last >= config.timeout * 3 / 4) {
+        link = std::make_unique<Link>();
+        connect(link->socket, {boost::asio::ip::make_address(peer.host), peer.port}, config.timeout);
+        link->session = client_handshake(link->socket, Identity::load_or_create(config.state_dir),
+                                         config.version, config.limit, config.timeout, expected_peer);
+        if (data) std::osyncstream(std::cout) << "DATA_SESSION peer=" << node_id_hex(peer.id) << std::endl;
+    }
+    send(link->socket, protect_frame(request, link->session), config.version, config.limit, config.timeout);
+    auto response = receive(link->socket, config.version, config.limit, config.timeout);
+    if (response) *response = unprotect_frame(std::move(*response), link->session);
+    if (data && response && response->kind == Kind::tunnel_ack) {
+        link->last = std::chrono::steady_clock::now();
+        cached = std::move(link);
+    }
     if (!response || response->flags != response_flag || response->id != request.id ||
         (response->kind != Kind::tunnel_build_ok && response->kind != Kind::tunnel_build_fail &&
          response->kind != Kind::tunnel_close_ok &&
@@ -485,6 +513,8 @@ void serve_client(tcp::socket socket, const Config& config,
                                                message.message_id.end());
                     const auto plaintext = open_tunnel_payload(state->identity.box_private_key(),
                         route.destination_box_public_key, application_context, message.payload);
+                    const std::string body(plaintext.begin(), plaintext.end());
+                    const bool file = body.starts_with(files::magic);
                     bool first_delivery = false;
                     {
                         std::lock_guard lock(state->delivered_mutex);
@@ -499,12 +529,14 @@ void serve_client(tcp::socket socket, const Config& config,
                             if (state->delivered_messages.size() >= 10'000) {
                                 throw ProtocolError("destination delivery cache is full");
                             }
+                            if (file) state->inbox.accept(body, node_id_hex(route.initiator.id),
+                                                          config.state_dir, config.file_limit);
                             std::ofstream history(state->message_history_path, std::ios::app);
                             if (!history) throw ProtocolError("could not open message history");
                             history << nlohmann::json{{"message_id", id_string(message.message_id)},
                                 {"initiator_node_id", node_id_hex(route.initiator.id)},
                                 {"received_unix_seconds", now},
-                                {"text", std::string(plaintext.begin(), plaintext.end())}}.dump() << '\n';
+                                {"text", file ? "[file block]" : body}}.dump() << '\n';
                             history.flush();
                             if (!history) throw ProtocolError("could not persist message history");
                             first_delivery = state->delivered_messages.emplace(delivery_id, now + 3600).second;
@@ -516,7 +548,7 @@ void serve_client(tcp::socket socket, const Config& config,
                         std::osyncstream(std::cout) << "application_message id="
                             << boost::uuids::to_string(message_uuid) << " bytes="
                             << plaintext.size() << " text="
-                            << nlohmann::json(std::string(plaintext.begin(), plaintext.end())).dump()
+                            << nlohmann::json(file ? "[file block]" : body).dump()
                             << '\n' << std::flush;
                     }
                 } else {
@@ -802,12 +834,12 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
         }
         return response.record;
     };
+    std::optional<NodeRecord> best;
     if (!bootstrap_port) {
         for (const auto& c : local_contacts(config)) candidates.insert(c);
-    } else if (auto record = ask({config.host, bootstrap_port})) {
-        std::cout << "record_key=" << node_id_hex(record->key()) << " owner="
-                  << node_id_hex(record->node_id) << " sequence=" << record->sequence_number << '\n';
-        return;
+    } else {
+        best = ask({config.host, bootstrap_port});
+        for (const auto& c : local_contacts(config)) candidates.insert(c);
     }
     for (std::size_t round = 0; round < 64; ++round) {
         std::vector<Contact> batch;
@@ -831,17 +863,19 @@ void lookup_value(const Config& config, unsigned short bootstrap_port, const Nod
             try {
                 auto response = response_future.get();
                 for (const auto& discovered : response.contacts) candidates.insert(discovered);
-                if (auto& record = response.record) {
-                    std::cout << "record_key=" << node_id_hex(record->key()) << " owner="
-                              << node_id_hex(record->node_id) << " sequence="
-                              << record->sequence_number << '\n';
-                    return;
-                }
+                if (auto& record = response.record; record &&
+                    (!best || (record->node_id == best->node_id && record->sequence_number > best->sequence_number)))
+                    best = *record;
             } catch (const std::exception& error) {
                 candidates.remove(contact.id);
                 std::osyncstream(std::cerr) << "FIND_VALUE peer failed: " << error.what() << '\n';
             }
         }
+    }
+    if (best) {
+        std::cout << "record_key=" << node_id_hex(best->key()) << " owner="
+                  << node_id_hex(best->node_id) << " sequence=" << best->sequence_number << '\n';
+        return;
     }
     std::cout << "record_key=" << node_id_hex(key) << " found=false rpc_count=" << rpc_count
               << " iterations=" << iterations << '\n';
@@ -1033,6 +1067,33 @@ void run_pool(const Config& config, const NodeId& target) {
         for (const auto& peer : route.relays) std::cout << node_id_hex(peer.id) << ',';
         std::cout << std::endl;
     };
+    struct Profile {
+        unsigned good=0, bad=0, consecutive=0;
+        double success=0, delay=0;
+        double score() const { return success/(1.0+delay)/(1+consecutive); }
+    };
+    std::map<NodeId, Profile> profiles;
+    std::mt19937 rng(config.seed);
+    auto observe = [&](const Contact& c) {
+        const auto start = Clock::now();
+        const bool ok = probe_contact(config,c);
+        const double ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        auto& p = profiles[c.id];
+        const double weight = p.good+p.bad == 0 ? 1.0 : .25;
+        p.success += weight*(double(ok)-p.success);
+        p.delay += weight*(ms-p.delay);
+        if (ok) { ++p.good; p.consecutive=0; }
+        else { ++p.bad; ++p.consecutive; }
+        const auto addr = boost::asio::ip::make_address(c.host);
+        const auto prefix = addr.is_v4() ?
+            boost::asio::ip::network_v4(addr.to_v4(),24).canonical().to_string() :
+            boost::asio::ip::network_v6(addr.to_v6(),64).canonical().to_string();
+        std::ofstream(config.state_dir/"profiles.jsonl",std::ios::app) <<
+            RouteJson{{"peer",node_id_hex(c.id)},{"ok",p.good},{"fail",p.bad},{"ema_success",p.success},
+                      {"ema_ms",p.delay},{"last",current_seconds()},{"streak",p.consecutive},
+                      {"subnet",prefix},{"score",p.score()},{"strategy",config.strategy}}.dump() << '\n';
+        return ok || p.consecutive < static_cast<unsigned>(config.threshold);
+    };
     auto refill = [&] {
         // A single XOR neighbourhood can be much smaller than the pool.
         // Query different prefixes using only our own k-buckets as seeds.
@@ -1044,6 +1105,13 @@ void run_pool(const Config& config, const NodeId& target) {
             for (const auto& peer : search_nodes(config, self, 0, key, true).nearest)
                 if (seen.insert(peer.id).second) candidates.push_back(peer);
         }
+        std::erase_if(candidates,[&](const auto& c) { return !observe(c); });
+        if (config.strategy == "random") std::shuffle(candidates.begin(),candidates.end(),rng);
+        else if (config.strategy == "rating")
+            std::stable_sort(candidates.begin(),candidates.end(),[&](const auto& a, const auto& b) {
+                return profiles.at(a.id).score() > profiles.at(b.id).score();
+            });
+        else throw ProtocolError("strategy must be rating or random");
         std::set<NodeId> used{target, self.id};
         for (const auto& life : pool)
             if (life.state() == TunnelState::active)
@@ -1092,7 +1160,7 @@ void run_pool(const Config& config, const NodeId& target) {
                 if (life.state() != TunnelState::active) { repair = true; continue; }
                 if (life.route().expires_at <= current_seconds() ||
                     !std::all_of(life.route().relays.begin(), life.route().relays.end(),
-                        [&](const auto& peer){ return probe_contact(config, peer); })) {
+                        [&](const auto& peer){ return observe(peer); })) {
                     life.relay_failed();
                     show(i, "DEGRADED");
                     repair = true;
@@ -1122,6 +1190,20 @@ void run_pool(const Config& config, const NodeId& target) {
         if (wait.count() <= 0 || !::poll(&input, 1, static_cast<int>(wait.count()))) continue;
         std::string line;
         if (!std::getline(std::cin, line) || line == "quit") break;
+        if (line.starts_with("file ") && pool[selected].state() == TunnelState::active) {
+            const auto transfer = boost::uuids::to_string(boost::uuids::random_generator{}());
+            try {
+                files::transmit(line.substr(5), transfer, config.file_limit, [&](const auto& block) {
+                    const auto uid = boost::uuids::random_generator{}();
+                    RequestId block_id{};
+                    std::copy(uid.begin(), uid.end(), block_id.begin());
+                    deliver(config, pool[selected].route(), block_id, block);
+                    std::cout << "block_ack id=" << id_string(block_id) << std::endl;
+                });
+                std::cout << "file_ack id=" << transfer << std::endl;
+            } catch (const std::exception& e) { std::cerr << "file_error " << e.what() << std::endl; }
+            continue;
+        }
         if (!line.starts_with("send ") || pool[selected].state() != TunnelState::active) {
             std::cerr << "expected send TEXT on active tunnel" << std::endl;
             continue;
@@ -1129,11 +1211,15 @@ void run_pool(const Config& config, const NodeId& target) {
         RequestId id{};
         const auto uuid = boost::uuids::random_generator{}();
         std::copy(uuid.begin(), uuid.end(), id.begin());
+        std::ofstream sent(config.state_dir / "sent.jsonl", std::ios::app);
         try {
             deliver(config, pool[selected].route(), id, line.substr(5));
+            sent << RouteJson{{"id",id_string(id)},{"target",node_id_hex(target)},{"ack",true},
+                              {"time",current_seconds()}}.dump() << std::endl;
             std::cout << "app_ack message_id=" << id_string(id) << " tunnel_id="
                       << tunnel_id_string(pool[selected].route().id) << std::endl;
         } catch (const std::exception& e) {
+            sent << RouteJson{{"id",id_string(id)},{"ack",false},{"time",current_seconds()}}.dump() << std::endl;
             pool[selected].relay_failed();
             show(selected, "DEGRADED");
             std::cerr << "unconfirmed message " << id_string(id) << ": " << e.what() << std::endl;
@@ -1275,10 +1361,33 @@ int main(int argc, char** argv) {
             ping(load_config(argv[1]), port_from(argv[3]), argv[4]);
         } else if (command == "find-node" && argc == 5) {
             lookup_node(load_config(argv[1]), (std::string_view(argv[3]) == "auto" ? 0 : port_from(argv[3])), node_id_from_hex(argv[4]));
+        } else if (command == "maintain" && (argc == 3 || argc == 4)) {
+            const auto cfg = load_config(argv[1]);
+            const auto identity = Identity::load_or_create(cfg.state_dir);
+            std::optional<std::string> alias;
+            if (argc == 4) alias = argv[3];
+            using Clock = std::chrono::steady_clock;
+            auto refresh = Clock::now(), publish = refresh;
+            std::mt19937 rng(std::random_device{}());
+            for (;;) {
+                if (Clock::now() >= refresh) {
+                    refresh = Clock::now()+std::chrono::seconds(cfg.refresh);
+                    auto key = identity.node_id();
+                    for (auto& v : key) v = static_cast<std::uint8_t>(rng());
+                    try { lookup_node(cfg,0,key); std::cout << "refresh complete" << std::endl; }
+                    catch (const std::exception& e) { std::cerr << "refresh: " << e.what() << std::endl; }
+                }
+                if (Clock::now() >= publish) {
+                    publish = Clock::now()+std::chrono::seconds(std::min(cfg.republish,cfg.record_ttl/2));
+                    try { publish_record(cfg,0,alias); std::cout << "republish complete" << std::endl; }
+                    catch (const std::exception& e) { std::cerr << "republish: " << e.what() << std::endl; }
+                }
+                std::this_thread::sleep_until(std::min(refresh,publish));
+            }
         } else if (command == "publish" && (argc == 4 || argc == 5)) {
             std::optional<std::string> alias;
             if (argc == 5) alias = argv[4];
-            publish_record(load_config(argv[1]), port_from(argv[3]), std::move(alias));
+            publish_record(load_config(argv[1]), std::string_view(argv[3]) == "auto" ? 0 : port_from(argv[3]), std::move(alias));
         } else if (command == "find-value" && argc == 5) {
             lookup_value(load_config(argv[1]), (std::string_view(argv[3]) == "auto" ? 0 : port_from(argv[3])), node_id_from_hex(argv[4]));
         } else if (command == "build-tunnel" && argc == 4) {

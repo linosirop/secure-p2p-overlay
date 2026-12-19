@@ -4,6 +4,7 @@
 #include "transport.hpp"
 
 #include <array>
+#include <openssl/crypto.h>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -13,6 +14,11 @@ typedef struct evp_pkey_st EVP_PKEY;
 namespace overlay {
 
 struct SessionKeys {
+    ~SessionKeys() {
+        OPENSSL_cleanse(send_key.data(), send_key.size());
+        OPENSSL_cleanse(receive_key.data(), receive_key.size());
+    }
+    NodeId session_id{};
     std::array<std::uint8_t, 32> send_key{};
     std::array<std::uint8_t, 32> receive_key{};
     std::uint64_t send_sequence = 0;
