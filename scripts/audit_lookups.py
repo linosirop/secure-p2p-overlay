@@ -55,7 +55,7 @@ def audit(path):
 
 
 if __name__ == "__main__":
-    for scheme in ("star", "ring"):
+    for scheme in (("star", "ring", "tree", "multi-seed") if (Path(sys.argv[1]) / "tree").exists() else ("star", "ring")):
         paths = sorted((Path(sys.argv[1]) / scheme).glob("trial-*"))
         require(len(paths) == 5, scheme)
         results = [audit(path) for path in paths]

@@ -94,7 +94,7 @@ def load_routing_snapshots(config_paths: list[Path], nodes: int) -> list[dict]:
 def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                  nodes: int, lookups: int, seed: int) -> None:
     run_dir.mkdir(parents=True, exist_ok=False)
-    rng = random.Random(seed ^ (0x51A7 if scheme == "star" else 0xA117))
+    rng = random.Random(seed)
     rpc_timeout = float(base_config.get("experiment_timeout_seconds", 10))
     config_paths: list[Path] = []
     ports: list[int] = []
@@ -140,6 +140,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
         "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets",
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    cold_start = time.perf_counter()
     processes: list[subprocess.Popen[bytes]] = []
     log_handles = []
     try:
@@ -165,14 +166,21 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 trace_path.open("w", encoding="utf-8") as traces:
             writer = csv.DictWriter(raw, fieldnames=CSV_FIELDS)
             writer.writeheader()
-            for index in range(1, nodes):
-                bootstrap = 0 if scheme == "star" else index - 1
+            edges = []
+            for i in range(1, nodes):
+                seeds = {"star": [0], "ring": [i-1], "tree": [(i-1)//2],
+                         "multi-seed": list(range(min(i, 3)))}[scheme]
+                edges.extend((i, j) for j in seeds)
+            if scheme == "ring":
+                edges.append((0, nodes-1))
+            (run_dir / "edges.json").write_text(json.dumps(edges))
+            for index, bootstrap in edges:
                 started = time.perf_counter()
                 result = run_cli(node, config_paths[index], "find-node", str(ports[bootstrap]), identities[index])
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 match = re.search(r"rpc_count=(\d+) iterations=(\d+) contacts=(\d+) found=(true|false)", result.stdout)
                 success = result.returncode == 0 and match is not None and int(match.group(3)) > 0
-                trial = f"seed-{seed}-join-{index:02d}"
+                trial = f"seed-{seed}-join-{index:02d}-{bootstrap:02d}"
                 append_observation(writer, trial, f"join_{scheme}", "success", int(success), "bool")
                 append_observation(writer, trial, f"join_{scheme}", "duration", elapsed_ms, "ms")
                 if match:
@@ -187,6 +195,29 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 if not success:
                     raise RuntimeError(f"join failed: {result.stderr}")
 
+            controls = [(i, (i + nodes//2) % nodes) for i in range(nodes)]
+            previous = None
+            with (run_dir / "convergence.jsonl").open("w") as log:
+                for step in range(10):
+                    checks = []
+                    for i, j in controls:
+                        target = identities[j]
+                        r = run_cli(node, config_paths[i], "find-node", "auto", target)
+                        ok = r.returncode == 0 and "found=true" in r.stdout and f"contact={target} endpoint=" in r.stdout
+                        checks.append(dict(source=identities[i], target=target, ok=ok, stdout=r.stdout, stderr=r.stderr))
+                    total = sum(t["total_contacts"] for t in load_routing_snapshots(config_paths, nodes))
+                    rate = sum(q["ok"] for q in checks) / nodes
+                    elapsed = time.perf_counter() - cold_start
+                    stable = bool(previous and min(previous[0], rate) >= .95 and
+                                  abs(total - previous[1]) <= .10 * previous[1])
+                    print(json.dumps(dict(step=step, elapsed=elapsed, checks=checks, total=total,
+                                          rate=rate, stable=stable)), file=log, flush=True)
+                    if stable:
+                        append_observation(writer, f"seed-{seed}", f"cold_{scheme}", "duration", elapsed, "s")
+                        break
+                    previous = rate, total
+                else:
+                    raise RuntimeError("convergence criterion not reached")
             snapshots = load_routing_snapshots(config_paths, nodes)
             (run_dir / "before.json").write_text(json.dumps(snapshots))
             failures = []
@@ -233,7 +264,7 @@ def run_topology(node: Path, base_config: dict, run_dir: Path, scheme: str,
                 append_observation(writer, trial, f"lookup_{scheme}", "duration", elapsed_ms, "ms")
                 append_observation(writer, trial, f"lookup_{scheme}", "multi_hop", int(learned), "bool")
                 traces.write(json.dumps({"trial_id": trial, "initiator_index": initiator,
-                    "initial_contacts": initial, "queried": peers, "target_node_id": target, "returncode": result.returncode,
+                    "initiator_id": identities[initiator], "initial_contacts": initial, "queried": peers, "target_node_id": target, "returncode": result.returncode,
                     "rpc_count": rpc_count, "contacts": contacts, "elapsed_ms": elapsed_ms,
                     "iterations": iterations, "found": found,
                     "stdout": result.stdout, "stderr": result.stderr}, ensure_ascii=False) + "\n")
@@ -286,7 +317,7 @@ def main() -> int:
     output = args.output.resolve() if args.output else Path("results") / f"scale-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     output.mkdir(parents=True, exist_ok=False)
     base_config = json.loads(config_path.read_text(encoding="utf-8"))
-    for scheme in ("star", "ring"):
+    for scheme in ("star", "ring", "tree", "multi-seed"):
         scheme_dir = output / scheme
         scheme_dir.mkdir()
         combined_rows: list[dict[str, str]] = []
