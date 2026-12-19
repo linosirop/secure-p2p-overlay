@@ -50,15 +50,16 @@ TunnelId decode_tunnel_close(const Bytes& payload);
 
 class TunnelLifecycle {
 public:
-    explicit TunnelLifecycle(TunnelRoute route);
+    explicit TunnelLifecycle(TunnelRoute route, std::uint64_t now = 0);
     const TunnelRoute& route() const noexcept { return route_; }
     TunnelState state() const noexcept { return state_; }
     std::size_t acknowledgements() const noexcept { return acknowledgements_; }
 
     void relay_acknowledged();
+    void chain_acknowledged();
     void build_failed();
     void relay_failed();
-    void rebuild_started(TunnelRoute replacement);
+    void rebuild_started(TunnelRoute replacement, std::uint64_t now = 0);
     void close_started();
     void close_finished();
 

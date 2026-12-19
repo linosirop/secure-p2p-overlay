@@ -4,6 +4,9 @@
 #include "tunnel.hpp"
 
 #include <algorithm>
+#ifndef _WIN32
+#include <poll.h>
+#endif
 #include <charconv>
 #include <cmath>
 #include <chrono>
@@ -36,6 +39,8 @@ struct Config {
     std::size_t alpha;
     std::size_t replication_factor;
     int record_ttl;
+    std::size_t pool_size, hops;
+    int heartbeat_ms, tunnel_ttl;
 };
 
 struct NodeState {
@@ -122,7 +127,11 @@ Config load_config(const char* path) {
             static_cast<std::size_t>(bounded_int(json.at("k_bucket_size"), 4)),
             static_cast<std::size_t>(bounded_int(json.at("alpha"), 16)),
             static_cast<std::size_t>(bounded_int(json.at("replication_factor"), 3)),
-            json.contains("record_ttl_seconds") ? bounded_int(json.at("record_ttl_seconds"), 300) : 180};
+            json.contains("record_ttl_seconds") ? bounded_int(json.at("record_ttl_seconds"), 300) : 180,
+            static_cast<std::size_t>(bounded_int(json.value("pool_size", 3), 16)),
+            static_cast<std::size_t>(bounded_int(json.value("relay_count", 3), 16)),
+            bounded_int(json.value("heartbeat_ms", 500), 60000),
+            bounded_int(json.value("tunnel_ttl", 600), 3600)};
 }
 
 std::string id_string(const RequestId& id) {
@@ -679,7 +688,7 @@ struct Search {
 };
 
 Search search_nodes(const Config& config, const Contact& self, unsigned short bootstrap,
-                    const NodeId& target) {
+                    const NodeId& target, bool discover = false) {
     Search result;
     std::map<NodeId, Contact> frontier;
     std::set<NodeId> queried{self.id};
@@ -690,12 +699,13 @@ Search search_nodes(const Config& config, const Contact& self, unsigned short bo
         const auto& peer = reply.front();
         queried.insert(peer.id);
         if (peer.id != self.id) result.nearest.push_back(peer);
-        std::cout << "peer=" << node_id_hex(peer.id) << " round=" << result.rounds << " returned=";
+        std::osyncstream trace(std::cout);
+        trace << "peer=" << node_id_hex(peer.id) << " round=" << result.rounds << " returned=";
         for (const auto& item : reply) {
             add(item);
-            std::cout << node_id_hex(item.id) << ',';
+            trace << node_id_hex(item.id) << ',';
         }
-        std::cout << '\n';
+        trace << '\n';
     };
     if (bootstrap) {
         ++result.rpc;
@@ -734,6 +744,7 @@ Search search_nodes(const Config& config, const Contact& self, unsigned short bo
         }
     }
     std::sort(result.nearest.begin(), result.nearest.end(), closer);
+    if (discover) return result;
     if (result.nearest.size() > config.bucket_size) result.nearest.resize(config.bucket_size);
     learn_locally(config, self, result.nearest);
     return result;
@@ -872,10 +883,24 @@ void ping(const Config& config, unsigned short peer_port, const std::string& tex
     std::cout << "text=" << nlohmann::json(decode_text(reply->payload)).dump() << '\n';
 }
 
-Contact contact_from_config(const char* path) {
-    const auto config = load_config(path);
-    const auto identity = Identity::load_or_create(config.state_dir);
-    return {identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+Contact contact_from_config(const Config& local, const char* path) {
+    const auto remote = load_config(path);
+    boost::asio::io_context context;
+    tcp::socket socket(context);
+    connect(socket, {remote.host, remote.port}, local.timeout);
+    const auto identity = Identity::load_or_create(local.state_dir);
+    const auto session = client_handshake(socket, identity, local.version, local.limit, local.timeout);
+    return {session.peer_id, session.peer_public_key, remote.host.to_string(), remote.port};
+}
+
+void bind_destination(const Config& config, TunnelRoute& route) {
+    Frame request{Kind::ping, {}, encode_text("public-binding-v1")};
+    const auto reply = tunnel_rpc(config, route.destination, std::move(request), route.destination.id);
+    const auto binding = nlohmann::json::parse(decode_text(reply.payload));
+    binding.at("box").get_to(route.destination_box_public_key);
+    binding.at("signature").get_to(route.destination_box_signature);
+    if (route.destination_box_public_key.empty()) throw ProtocolError("missing destination binding");
+    validate_tunnel_route(route, current_seconds(), 3);
 }
 
 using RouteJson = nlohmann::json;
@@ -920,17 +945,12 @@ TunnelRoute make_tunnel_route(const Config& config, const RouteJson& json,
     const auto uuid = boost::uuids::random_generator{}();
     std::copy(uuid.begin(), uuid.end(), route.id.begin());
     route.initiator = {identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
-    for (const auto& relay : relay_config_paths) route.relays.push_back(contact_from_config(relay.c_str()));
+    for (const auto& relay : relay_config_paths) route.relays.push_back(contact_from_config(config, relay.c_str()));
     const auto destination_path = json["destination"].get<std::string>();
-    route.destination = contact_from_config(destination_path.c_str());
-    const auto destination_config = load_config(destination_path.c_str());
-    const auto destination_identity = Identity::load_or_create(destination_config.state_dir);
-    route.destination_box_public_key = destination_identity.box_public_key();
-    route.destination_box_signature = destination_identity.sign(
-        tunnel_key_binding_message(route.destination_box_public_key));
+    route.destination = contact_from_config(config, destination_path.c_str());
     route.max_hops = static_cast<std::uint8_t>(route.relays.size());
     route.expires_at = current_seconds() + route_ttl(json);
-    validate_tunnel_route(route, current_seconds(), 3);
+    bind_destination(config, route);
     return route;
 }
 
@@ -950,6 +970,13 @@ std::string tunnel_id_string(const TunnelId& id) {
     return boost::uuids::to_string(tunnel_uuid);
 }
 
+void save_route(const Config& config, const TunnelRoute& route) {
+    std::ofstream out(config.state_dir / (tunnel_id_string(route.id) + ".route"), std::ios::binary);
+    const auto data = encode_tunnel_build({route, 0});
+    out.write(reinterpret_cast<const char*>(data.data()), data.size());
+    if (!out.flush()) throw ProtocolError("cannot persist public route");
+}
+
 void build_tunnel(const Config& config, const char* route_path) {
     std::ifstream input(route_path);
     if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
@@ -963,36 +990,13 @@ void build_tunnel(const Config& config, const char* route_path) {
     const auto route = make_tunnel_route(config, json,
         primary);
     open_tunnel(config, route);
+    save_route(config, route);
     std::cout << "tunnel_id=" << tunnel_id_string(route.id) << " state=active relays="
               << route.relays.size() << "\n";
 }
 
-void send_tunnel_message(const Config& config, const char* route_path,
-                         const char* tunnel_id_text, const char* text, const char* retry_id) {
-    std::ifstream input(route_path);
-    if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
-    const auto json = nlohmann::json::parse(input);
-    (void)route_ttl(json);
-    const auto primary_paths = relay_paths(json, "relays", true);
-    const auto fallback_paths = relay_paths(json, "fallback_relays", false);
-    if (json.size() != (fallback_paths.empty() ? 3u : 4u)) {
-        throw std::runtime_error("route file has unexpected fields");
-    }
-    auto route = make_tunnel_route(config, json,
-        primary_paths);
-    try {
-        const auto uuid = boost::uuids::string_generator{}(tunnel_id_text);
-        std::copy(uuid.begin(), uuid.end(), route.id.begin());
-    } catch (const std::exception&) {
-        throw std::runtime_error("invalid tunnel UUID");
-    }
-
-    const std::string message_text(text);
-    const auto uuid = retry_id ? boost::uuids::string_generator{}(retry_id)
-                               : boost::uuids::random_generator{}();
-    RequestId message_id{};
-    std::copy(uuid.begin(), uuid.end(), message_id.begin());
-    const auto send_on_route = [&](const TunnelRoute& selected) {
+std::size_t deliver(const Config& config, const TunnelRoute& selected,
+                    const RequestId& message_id, const std::string& message_text) {
         TunnelData message;
         message.tunnel_id = selected.id;
         message.message_id = message_id;
@@ -1009,11 +1013,166 @@ void send_tunnel_message(const Config& config, const char* route_path,
             throw ProtocolError("destination acknowledgement does not match the message");
         }
         return message.payload.size();
-    };
+}
 
+#ifndef _WIN32
+void run_pool(const Config& config, const NodeId& target) {
+    using Clock = std::chrono::steady_clock;
+    const auto identity = Identity::load_or_create(config.state_dir);
+    const Contact self{identity.node_id(), identity.public_key(), config.host.to_string(), config.port};
+    if (target == self.id || config.hops < 3) throw ProtocolError("invalid pool parameters");
+    const auto lookup = search_nodes(config, self, 0, target);
+    if (lookup.nearest.empty() || lookup.nearest.front().id != target)
+        throw ProtocolError("destination not discovered");
+    const Contact destination = lookup.nearest.front();
+    std::vector<TunnelLifecycle> pool;
+    std::size_t selected = 0;
+    auto show = [&](std::size_t slot, const char* event) {
+        const auto& route = pool.at(slot).route();
+        std::cout << event << " slot=" << slot << " id=" << tunnel_id_string(route.id) << " relays=";
+        for (const auto& peer : route.relays) std::cout << node_id_hex(peer.id) << ',';
+        std::cout << std::endl;
+    };
+    auto refill = [&] {
+        auto candidates = search_nodes(config, self, 0, self.id, true).nearest;
+        std::set<NodeId> used{target, self.id};
+        for (const auto& life : pool)
+            if (life.state() == TunnelState::active)
+                for (const auto& c : life.route().relays) used.insert(c.id);
+        for (std::size_t i = 0; i < config.pool_size; ++i) {
+            if (i < pool.size() && pool[i].state() == TunnelState::active) continue;
+            TunnelRoute route;
+            route.initiator = self;
+            route.destination = destination;
+            const auto uuid = boost::uuids::random_generator{}();
+            std::copy(uuid.begin(), uuid.end(), route.id.begin());
+            for (const auto& peer : candidates) {
+                if (used.insert(peer.id).second) route.relays.push_back(peer);
+                if (route.relays.size() == config.hops) break;
+            }
+            if (route.relays.size() < config.hops) throw ProtocolError("insufficient live DHT contacts");
+            route.max_hops = static_cast<std::uint8_t>(config.hops);
+            route.expires_at = current_seconds() + config.tunnel_ttl;
+            bind_destination(config, route);
+            if (i == pool.size()) pool.emplace_back(route, current_seconds());
+            else if (pool[i].state() == TunnelState::degraded)
+                pool[i].rebuild_started(route, current_seconds());
+            else pool[i] = TunnelLifecycle(route, current_seconds());
+            show(i, "BUILDING");
+            try {
+                open_tunnel(config, route);
+                // BUILD_OK travels back only after every downstream hop has accepted the route.
+                pool[i].chain_acknowledged();
+                show(i, "ACTIVE");
+            } catch (...) {
+                pool[i].build_failed();
+                show(i, "DEAD");
+                throw;
+            }
+        }
+        show(selected, "READY");
+    };
+    refill();
+    auto tick = Clock::now();
+    for (;;) {
+        if (Clock::now() >= tick) {
+            bool repair = false;
+            const auto started = Clock::now();
+            for (std::size_t i = 0; i < pool.size(); ++i) {
+                auto& life = pool[i];
+                if (life.state() != TunnelState::active) { repair = true; continue; }
+                if (life.route().expires_at <= current_seconds() ||
+                    !std::all_of(life.route().relays.begin(), life.route().relays.end(),
+                        [&](const auto& peer){ return probe_contact(config, peer); })) {
+                    life.relay_failed();
+                    show(i, "DEGRADED");
+                    repair = true;
+                }
+            }
+            if (repair) {
+                if (pool[selected].state() != TunnelState::active) {
+                    for (std::size_t i = 0; i < pool.size(); ++i)
+                        if (pool[i].state() == TunnelState::active) {
+                            selected = i;
+                            show(i, "SWITCHED");
+                            break;
+                        }
+                }
+                try {
+                    refill();
+                    std::cout << "repair_cycle_ms=" <<
+                        std::chrono::duration<double, std::milli>(Clock::now()-started).count() << std::endl;
+                } catch (const std::exception& e) {
+                    std::cerr << "repair pending: " << e.what() << std::endl;
+                }
+            }
+            tick = Clock::now() + std::chrono::milliseconds(config.heartbeat_ms);
+        }
+        pollfd input{0, POLLIN, 0};
+        const auto wait = std::chrono::ceil<std::chrono::milliseconds>(tick - Clock::now());
+        if (wait.count() <= 0 || !::poll(&input, 1, static_cast<int>(wait.count()))) continue;
+        std::string line;
+        if (!std::getline(std::cin, line) || line == "quit") break;
+        if (!line.starts_with("send ") || pool[selected].state() != TunnelState::active) {
+            std::cerr << "expected send TEXT on active tunnel" << std::endl;
+            continue;
+        }
+        RequestId id{};
+        const auto uuid = boost::uuids::random_generator{}();
+        std::copy(uuid.begin(), uuid.end(), id.begin());
+        try {
+            deliver(config, pool[selected].route(), id, line.substr(5));
+            std::cout << "app_ack message_id=" << id_string(id) << " tunnel_id="
+                      << tunnel_id_string(pool[selected].route().id) << std::endl;
+        } catch (const std::exception& e) {
+            pool[selected].relay_failed();
+            show(selected, "DEGRADED");
+            std::cerr << "unconfirmed message " << id_string(id) << ": " << e.what() << std::endl;
+            tick = Clock::now();
+        }
+    }
+    for (std::size_t i = 0; i < pool.size(); ++i) {
+        auto& life = pool[i];
+        if (life.state() != TunnelState::active) continue;
+        life.close_started();
+        show(i, "CLOSING");
+        const auto& r = life.route();
+        const auto& first = r.relays.front();
+        Frame close{Kind::tunnel_close, {}, encode_tunnel_close(r.id)};
+        const auto reply = tunnel_rpc(config, first, close, first.id);
+        if (reply.kind != Kind::tunnel_close_ok || decode_tunnel_close(reply.payload) != r.id)
+            throw ProtocolError("close not acknowledged");
+        life.close_finished();
+        show(i, "DEAD");
+    }
+}
+#endif
+
+void send_tunnel_message(const Config& config, const char* route_path,
+                         const char* tunnel_id_text, const char* text, const char* retry_id) {
+    std::ifstream input(route_path);
+    if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
+    const auto json = nlohmann::json::parse(input);
+    (void)route_ttl(json);
+    const auto primary_paths = relay_paths(json, "relays", true);
+    const auto fallback_paths = relay_paths(json, "fallback_relays", false);
+    if (json.size() != (fallback_paths.empty() ? 3u : 4u)) {
+        throw std::runtime_error("route file has unexpected fields");
+    }
+    const auto key = boost::uuids::string_generator{}(tunnel_id_text);
+    std::ifstream saved(config.state_dir / (boost::uuids::to_string(key) + ".route"), std::ios::binary);
+    if (!saved) throw ProtocolError("unknown local tunnel");
+    const auto route = decode_tunnel_build(Bytes(std::istreambuf_iterator<char>(saved), {})).route;
+    validate_tunnel_route(route, current_seconds(), 3);
+    if (!std::equal(key.begin(), key.end(), route.id.begin())) throw ProtocolError("route ID mismatch");
+    const std::string message_text(text);
+    const auto uuid = retry_id ? boost::uuids::string_generator{}(retry_id)
+                               : boost::uuids::random_generator{}();
+    RequestId message_id{};
+    std::copy(uuid.begin(), uuid.end(), message_id.begin());
     std::size_t ciphertext_bytes = 0;
     try {
-        ciphertext_bytes = send_on_route(route);
+        ciphertext_bytes = deliver(config, route, message_id, message_text);
         std::cout << "app_ack message_id=" << id_string(message_id)
                   << " delivered=true bytes=" << message_text.size()
                   << " ciphertext_bytes=" << ciphertext_bytes << '\n';
@@ -1027,6 +1186,7 @@ void send_tunnel_message(const Config& config, const char* route_path,
     auto replacement = make_tunnel_route(config, json,
         fallback_paths);
     open_tunnel(config, replacement);
+    save_route(config, replacement);
     RouteJson recovered = {{"relays", fallback_paths},
                            {"fallback_relays", primary_paths},
                            {"destination", json["destination"]}, {"ttl_seconds", json["ttl_seconds"]}};
@@ -1038,7 +1198,7 @@ void send_tunnel_message(const Config& config, const char* route_path,
     recovered_output.flush();
     if (!recovered_output) throw std::runtime_error("could not persist recovered route file");
     recovered_output.close();
-    ciphertext_bytes = send_on_route(replacement);
+    ciphertext_bytes = deliver(config, replacement, message_id, message_text);
     std::cout << "app_ack message_id=" << id_string(message_id)
               << " delivered=true bytes=" << message_text.size()
               << " ciphertext_bytes=" << ciphertext_bytes << " recovered=true old_tunnel="
@@ -1055,7 +1215,7 @@ void close_tunnel(const Config& config, const char* first_relay_config,
     } catch (const std::exception&) {
         throw std::runtime_error("invalid tunnel UUID");
     }
-    const auto first_relay = contact_from_config(first_relay_config);
+    const auto first_relay = contact_from_config(config, first_relay_config);
     Frame request{Kind::tunnel_close, {}, encode_tunnel_close(tunnel_id)};
     const auto uuid = boost::uuids::random_generator{}();
     std::copy(uuid.begin(), uuid.end(), request.id.begin());
@@ -1094,6 +1254,10 @@ int main(int argc, char** argv) {
         const std::string_view command = argc >= 3 ? argv[2] : "";
         if (command == "serve" && argc == 3) {
             serve(load_config(argv[1]));
+#ifndef _WIN32
+        } else if (command == "pool" && argc == 4) {
+            run_pool(load_config(argv[1]), node_id_from_hex(argv[3]));
+#endif
         } else if (command == "id" && argc == 3) {
             const auto config = load_config(argv[1]);
             const auto identity = Identity::load_or_create(config.state_dir);

@@ -201,8 +201,8 @@ void validate_tunnel_route(const TunnelRoute& route, std::uint64_t now,
     if (!visited.insert(route.destination.id).second) throw std::invalid_argument("tunnel destination repeats a route node");
 }
 
-TunnelLifecycle::TunnelLifecycle(TunnelRoute route) : route_(std::move(route)) {
-    validate_tunnel_route(route_, 0, 3);
+TunnelLifecycle::TunnelLifecycle(TunnelRoute route, std::uint64_t now) : route_(std::move(route)) {
+    validate_tunnel_route(route_, now, 3);
 }
 
 void TunnelLifecycle::relay_acknowledged() {
@@ -210,6 +210,12 @@ void TunnelLifecycle::relay_acknowledged() {
         throw std::logic_error("unexpected tunnel build acknowledgement");
     }
     if (++acknowledgements_ == route_.relays.size()) state_ = TunnelState::active;
+}
+
+void TunnelLifecycle::chain_acknowledged() {
+    if (state_ != TunnelState::building) throw std::logic_error("unexpected chain acknowledgement");
+    acknowledgements_ = route_.relays.size();
+    state_ = TunnelState::active;
 }
 
 void TunnelLifecycle::build_failed() {
@@ -222,9 +228,9 @@ void TunnelLifecycle::relay_failed() {
     state_ = TunnelState::degraded;
 }
 
-void TunnelLifecycle::rebuild_started(TunnelRoute replacement) {
+void TunnelLifecycle::rebuild_started(TunnelRoute replacement, std::uint64_t now) {
     if (state_ != TunnelState::degraded) throw std::logic_error("rebuild in invalid state");
-    validate_tunnel_route(replacement, 0, 3);
+    validate_tunnel_route(replacement, now, 3);
     if (replacement.id == route_.id) throw std::invalid_argument("replacement tunnel needs a new id");
     route_ = std::move(replacement);
     acknowledgements_ = 0;
