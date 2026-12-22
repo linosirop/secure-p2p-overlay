@@ -1164,6 +1164,7 @@ void run_pool(const Config& config, const NodeId& target) {
         show(selected, "READY");
     };
     refill();
+    std::optional<std::pair<RequestId, std::string>> last_message;
     auto tick = Clock::now();
     for (;;) {
         if (Clock::now() >= tick) {
@@ -1218,16 +1219,22 @@ void run_pool(const Config& config, const NodeId& target) {
             } catch (const std::exception& e) { std::cerr << "file_error " << e.what() << std::endl; }
             continue;
         }
-        if (!line.starts_with("send ") || pool[selected].state() != TunnelState::active) {
-            std::cerr << "expected send TEXT on active tunnel" << std::endl;
+        const bool repeat = line == "again";
+        if ((!line.starts_with("send ") && !repeat) || (repeat && !last_message) ||
+            pool[selected].state() != TunnelState::active) {
+            std::cerr << "expected send TEXT or again after a message on an active tunnel" << std::endl;
             continue;
         }
-        RequestId id{};
-        const auto uuid = boost::uuids::random_generator{}();
-        std::copy(uuid.begin(), uuid.end(), id.begin());
+        if (!repeat) {
+            RequestId next{};
+            const auto uuid = boost::uuids::random_generator{}();
+            std::copy(uuid.begin(), uuid.end(), next.begin());
+            last_message.emplace(next, line.substr(5));
+        }
+        const auto& [id, text] = *last_message;
         std::ofstream sent(config.state_dir / "sent.jsonl", std::ios::app);
         try {
-            deliver(config, pool[selected].route(), id, line.substr(5));
+            deliver(config, pool[selected].route(), id, text);
             sent << RouteJson{{"id",id_string(id)},{"target",node_id_hex(target)},{"ack",true},
                               {"time",current_seconds()}}.dump() << std::endl;
             std::cout << "app_ack message_id=" << id_string(id) << " tunnel_id="
