@@ -1,0 +1,125 @@
+Run directory results/acceptance.Reazrtcz
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Found Boost: /usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0/BoostConfig.cmake (found suitable version "1.83.0", minimum required is "1.74")  
+-- Found nlohmann_json: /usr/share/cmake/nlohmann_json/nlohmann_jsonConfig.cmake (found suitable version "3.11.3", minimum required is "3.11") 
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE  
+-- Found OpenSSL: /usr/lib/x86_64-linux-gnu/libcrypto.so (found suitable version "3.0.13", minimum required is "3") found components: Crypto 
+-- Configuring done (5.4s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/ivan/clean7/build
+[  6%] Building CXX object CMakeFiles/overlay.dir/src/protocol.cpp.o
+[  6%] Building CXX object CMakeFiles/overlay.dir/src/transport.cpp.o
+[ 10%] Building CXX object CMakeFiles/overlay.dir/src/identity.cpp.o
+[ 13%] Building CXX object CMakeFiles/overlay.dir/src/routing.cpp.o
+[ 17%] Building CXX object CMakeFiles/overlay.dir/src/dht_rpc.cpp.o
+[ 20%] Building CXX object CMakeFiles/overlay.dir/src/records.cpp.o
+[ 24%] Building CXX object CMakeFiles/overlay.dir/src/security.cpp.o
+[ 27%] Building CXX object CMakeFiles/overlay.dir/src/tunnel.cpp.o
+[ 31%] Linking CXX static library liboverlay.a
+[ 31%] Built target overlay
+[ 37%] Building CXX object CMakeFiles/overlay_node.dir/src/node.cpp.o
+[ 37%] Building CXX object CMakeFiles/protocol_tests.dir/tests/protocol_tests.cpp.o
+[ 41%] Linking CXX executable protocol_tests
+[ 41%] Built target protocol_tests
+[ 44%] Building CXX object CMakeFiles/distance_tests.dir/tests/distance_tests.cpp.o
+[ 48%] Linking CXX executable distance_tests
+[ 48%] Built target distance_tests
+[ 51%] Building CXX object CMakeFiles/routing_tests.dir/tests/routing_tests.cpp.o
+[ 55%] Linking CXX executable routing_tests
+[ 55%] Built target routing_tests
+[ 58%] Building CXX object CMakeFiles/identity_tests.dir/tests/identity_tests.cpp.o
+[ 62%] Linking CXX executable identity_tests
+[ 62%] Built target identity_tests
+[ 65%] Building CXX object CMakeFiles/dht_rpc_tests.dir/tests/dht_rpc_tests.cpp.o
+[ 68%] Linking CXX executable dht_rpc_tests
+[ 68%] Built target dht_rpc_tests
+[ 72%] Building CXX object CMakeFiles/records_tests.dir/tests/records_tests.cpp.o
+[ 75%] Linking CXX executable records_tests
+[ 75%] Built target records_tests
+[ 79%] Building CXX object CMakeFiles/security_tests.dir/tests/security_tests.cpp.o
+[ 82%] Linking CXX executable overlay_node
+[ 82%] Built target overlay_node
+[ 86%] Building CXX object CMakeFiles/file_tests.dir/tests/file_tests.cpp.o
+[ 89%] Linking CXX executable security_tests
+[ 89%] Built target security_tests
+[ 93%] Building CXX object CMakeFiles/tunnel_tests.dir/tests/tunnel_tests.cpp.o
+[ 96%] Linking CXX executable tunnel_tests
+[ 96%] Built target tunnel_tests
+[100%] Linking CXX executable file_tests
+[100%] Built target file_tests
+Internal ctest changing into directory: /home/ivan/clean7/build
+Test project /home/ivan/clean7/build
+      Start  1: protocol
+ 1/13 Test  #1: protocol .........................   Passed    0.02 sec
+      Start  2: xor_distance
+ 2/13 Test  #2: xor_distance .....................   Passed    0.00 sec
+      Start  3: routing
+ 3/13 Test  #3: routing ..........................   Passed    0.01 sec
+      Start  4: identity_restart
+ 4/13 Test  #4: identity_restart .................   Passed    0.47 sec
+      Start  5: dht_rpc_codecs
+ 5/13 Test  #5: dht_rpc_codecs ...................   Passed    0.03 sec
+      Start  6: signed_records
+ 6/13 Test  #6: signed_records ...................   Passed    0.02 sec
+      Start  7: aead_handshake_replay
+ 7/13 Test  #7: aead_handshake_replay ............   Passed    0.03 sec
+      Start  8: file_integrity_limits_timeout
+ 8/13 Test  #8: file_integrity_limits_timeout ....   Passed    3.04 sec
+      Start  9: tunnel_route_lifecycle
+ 9/13 Test  #9: tunnel_route_lifecycle ...........   Passed    0.03 sec
+      Start 10: tcp_demo
+10/13 Test #10: tcp_demo .........................   Passed    2.29 sec
+      Start 11: dht_demo
+11/13 Test #11: dht_demo .........................   Passed    1.56 sec
+      Start 12: dht_candidate_failure_demo
+12/13 Test #12: dht_candidate_failure_demo .......   Passed    0.64 sec
+      Start 13: tunnel_build_demo
+13/13 Test #13: tunnel_build_demo ................   Passed    1.35 sec
+
+100% tests passed, 0 tests failed out of 13
+
+Total Test time (real) =   9.62 sec
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/star/trial-01
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/star/trial-02
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/star/trial-03
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/star/trial-04
+star: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/star/trial-05
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/ring/trial-01
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/ring/trial-02
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/ring/trial-03
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/ring/trial-04
+ring: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/ring/trial-05
+tree: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/tree/trial-01
+tree: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/tree/trial-02
+tree: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/tree/trial-03
+tree: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/tree/trial-04
+tree: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/tree/trial-05
+multi-seed: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/multi-seed/trial-01
+multi-seed: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/multi-seed/trial-02
+multi-seed: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/multi-seed/trial-03
+multi-seed: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/multi-seed/trial-04
+multi-seed: 20 nodes, 30 real-target lookups; data: /home/ivan/clean7/results/acceptance.Reazrtcz/four/multi-seed/trial-05
+Raw experiment data saved to /home/ivan/clean7/results/acceptance.Reazrtcz/four
+star n 150 min_nonfull 20 rpc_min_max 6 9 rounds_min_max 2 3 median_ms 50.04
+ring n 150 min_nonfull 20 rpc_min_max 6 6 rounds_min_max 2 2 median_ms 49.81
+tree n 150 min_nonfull 20 rpc_min_max 6 9 rounds_min_max 2 3 median_ms 58.96
+multi-seed n 150 min_nonfull 20 rpc_min_max 6 9 rounds_min_max 2 3 median_ms 60.68
+message_history entries=2 path=/home/ivan/clean7/results/acceptance.Reazrtcz/recovery-1/private-0/message-history.jsonl
+{'detection_ms': 348.968713, 'switch_ms': 372.632807, 'rebuilt_ms': 537.135058, 'confirmed_after_rebuild_ms': 554.298758}
+message_history entries=2 path=/home/ivan/clean7/results/acceptance.Reazrtcz/recovery-2/private-0/message-history.jsonl
+{'detection_ms': 281.676698, 'switch_ms': 306.549275, 'rebuilt_ms': 498.892008, 'confirmed_after_rebuild_ms': 519.48376}
+message_history entries=2 path=/home/ivan/clean7/results/acceptance.Reazrtcz/recovery-3/private-0/message-history.jsonl
+{'detection_ms': 283.185769, 'switch_ms': 307.642105, 'rebuilt_ms': 500.416029, 'confirmed_after_rebuild_ms': 521.156035}
+message_history entries=2 path=/home/ivan/clean7/results/acceptance.Reazrtcz/recovery-4/private-0/message-history.jsonl
+{'detection_ms': 248.801214, 'switch_ms': 270.837093, 'rebuilt_ms': 391.996494, 'confirmed_after_rebuild_ms': 409.631813}
+message_history entries=2 path=/home/ivan/clean7/results/acceptance.Reazrtcz/recovery-5/private-0/message-history.jsonl
+{'detection_ms': 290.670566, 'switch_ms': 322.638988, 'rebuilt_ms': 600.004131, 'confirmed_after_rebuild_ms': 622.852816}
+Candidate lost during lookup, live target reached via alternate peer /home/ivan/clean7/results/acceptance.Reazrtcz/lab/candidate
+Run stopped at line 23. Inspect results/acceptance.Reazrtcz

@@ -1,0 +1,1 @@
+{"host": "127.0.0.1", "port": 57601, "timeout_seconds": 10, "version": 1, "max_frame_payload": 65536, "max_connections": 8, "state_dir": "/home/ivan/clean9/results/acceptance.b5bY2X6m/recovery-4/private-19", "node_id_bits": 256, "k_bucket_size": 4, "alpha": 3, "replication_factor": 3, "heartbeat_ms": 300, "relay_count": 3, "pool_size": 3}

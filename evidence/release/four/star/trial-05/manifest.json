@@ -1,0 +1,26 @@
+{
+  "commit": "6794b229625a73f63a283bf1d2c9097879347818",
+  "config_sha256": "5e01000f10821afd8186005f843d542317c637ae64685f079bb64bb773e29e63",
+  "seed": 20261206,
+  "started_at_utc": "2026-12-22T10:43:29.479Z",
+  "clock": "time.perf_counter; UTC wall clock for event timestamps",
+  "N": 20,
+  "k": 4,
+  "alpha": 3,
+  "R": 3,
+  "timeouts": {
+    "rpc_seconds": 10.0,
+    "process_seconds": 60
+  },
+  "bootstrap_scheme": "star",
+  "underlay": "127.0.0.1 loopback, one host",
+  "tools": {
+    "python": "3.12.3",
+    "cmake": "cmake version 3.28.3",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "node_binary": "/home/ivan/clean9/build/overlay_node",
+    "node_binary_sha256": "3e1ab965c93b964b88d88df783bb471cc965eee575e832fc36dd5fdcdefde433"
+  },
+  "seed_policy": "seed selects eligible real node pairs; node identities use OS randomness",
+  "routing_snapshot": "state_dir/routing-state.json with all 256 k-buckets"
+}
