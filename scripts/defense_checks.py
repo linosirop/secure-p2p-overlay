@@ -107,13 +107,27 @@ try:
     lab.execute("route bcdj")
     lab.send("four")
     verify(len(lab.primary)==4,"11 hop count")
+    def contacts(name):
+        table=json.loads((lab.root/name/"routing-state.json").read_text())
+        return {peer["id"] for bucket in table["buckets"] for peer in bucket["contacts"]}
+    saved=contacts("e")
+    lab.stop("e")
+    lab.start("e")
+    if not saved or contacts("e")!=saved:
+        raise RuntimeError("routing table lost after server restart")
+    print("restored contacts before new traffic",len(saved),flush=True)
     lab.execute("restart")
     verify(True,"12 persisted deduplication")
     subprocess.run(["build/security_tests"],check=True)
     verify(True,"13 key mismatch")
+    # One scheduled refresh after churn, with local contacts only and no target hints.
+    for name in sorted(lab.procs):
+        lab.call(name,"find-node","auto",lab.ids[name])
     key, _ = publish("seedless")
     lab.stop("s")
-    verify("found=true" in lookup("b") and fetch(key),"14 bootstrap off")
+    result=lookup("b")
+    verify("found=true" in result and "contact="+lab.ids["b"]+" endpoint=" in result
+           and fetch(key),"14 bootstrap off")
     lab.seed="b"
     lab.start("u")
     lab.join("u")

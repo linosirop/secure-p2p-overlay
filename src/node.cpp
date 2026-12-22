@@ -575,15 +575,21 @@ void serve_client(tcp::socket socket, const Config& config,
     }
 }
 
+std::vector<Contact> local_contacts(const Config& config);
+
 void serve(const Config& config) {
     const auto state = std::make_shared<NodeState>(config);
-    write_routing_snapshot(state);
+    // Restore only this identity's bounded buckets. Each RPC still checks the peer ID.
+    for (const auto& peer : local_contacts(config)) {
+        state->routing.insert(peer);
+    }
     boost::asio::io_context context;
     tcp::acceptor listener(context);
     listener.open(config.host.is_v4() ? tcp::v4() : tcp::v6());
     listener.set_option(tcp::acceptor::reuse_address(true));
     listener.bind({config.host, config.port});
     listener.listen();
+    write_routing_snapshot(state);
     std::vector<std::future<void>> workers;
     workers.reserve(config.capacity);
     std::cout << "listening on " << listener.local_endpoint() << std::endl;
@@ -695,11 +701,17 @@ std::vector<Contact> local_contacts(const Config& config) {
     std::ifstream input(config.state_dir / "routing-state.json");
     if (!input) return {};
     const auto snapshot = nlohmann::json::parse(input);
+    if (snapshot.at("node_id") != node_id_hex(Identity::load_or_create(config.state_dir).node_id())) {
+        throw ProtocolError("routing snapshot belongs to another identity");
+    }
     std::vector<Contact> result;
     for (const auto& bucket : snapshot.at("buckets")) {
         for (const auto& entry : bucket.at("contacts")) {
-            result.push_back({node_id_from_hex(entry.at("id").get<std::string>()),
-                entry.at("key").get<PublicKey>(), entry.at("host").get<std::string>(),
+            const auto id = node_id_from_hex(entry.at("id").get<std::string>());
+            const auto key = entry.at("key").get<PublicKey>();
+            if (Identity::id_from_public_key(key) != id) throw ProtocolError("invalid contact binding");
+            result.push_back({id,
+                key, entry.at("host").get<std::string>(),
                 entry.at("port").get<unsigned short>()});
         }
     }
