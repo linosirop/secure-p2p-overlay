@@ -121,7 +121,6 @@ def main() -> int:
             wait_ready(processes[name], output / "logs" / f"{name}.log")
 
         route = {"relays": [str(configs[name]) for name in "bcd"],
-                 "fallback_relays": [str(configs[name]) for name in "fgh"],
                  "destination": str(configs["e"]), "ttl_seconds": 300}
         route_path = output / "route.json"
         route_path.write_text(json.dumps(route) + "\n", encoding="utf-8")

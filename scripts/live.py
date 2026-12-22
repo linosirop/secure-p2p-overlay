@@ -15,7 +15,7 @@ Path('results').mkdir(exist_ok=True)
 root = Path(tempfile.mkdtemp(dir='results', prefix='live-')).resolve()
 base = json.loads(Path('configs/node-a.json').read_text())
 procs, ids, cfg = {}, {}, {}
-primary, backup = 'bcd', 'fgh'
+primary = 'bcd'
 route = root/'route.json'
 seed, key, tid, mid, phrase = 's', '', '', '', ''
 
@@ -67,10 +67,10 @@ def build():
     global tid, route
     route = root/'route.json'
     route.write_text(json.dumps(dict(relays=[str(path(i)) for i in primary],
-        fallback_relays=[str(path(i)) for i in backup], destination=str(path('e')), ttl_seconds=900)))
+        destination=str(path('e')), ttl_seconds=900)))
     out = call('a', 'build-tunnel', route)
     tid = out.split()[0].split('=')[1]
-    print(primary, '-> e | reserve', backup, out)
+    print(primary, '-> e', out)
 
 def send(msg, repeat=False):
     global mid, phrase, tid, route
@@ -78,9 +78,6 @@ def send(msg, repeat=False):
     print(out)
     mid = re.search(r'message_id=(\S+)', out)[1]
     phrase = msg
-    if 'recovered=true' in out:
-        tid = re.search(r' tunnel_id=(\S+)', out)[1]
-        route = Path(out.split(' route=')[1])
     rows = [json.loads(x) for x in (root/'e/message-history.jsonl').read_text().splitlines()]
     hits = [x for x in rows if x['message_id']==mid and x['initiator_node_id']==ids['a']]
     if len(hits)!=1 or hits[0]['text']!=msg:
@@ -88,7 +85,7 @@ def send(msg, repeat=False):
     print('history entries for this ID:', len(hits))
 
 def execute(line):
-    global primary, backup, seed, key
+    global primary, seed, key
     cmd, *v = shlex.split(line)
     if cmd=='list':
         for n in sorted(procs):
@@ -129,10 +126,10 @@ def execute(line):
             path(n).write_text(json.dumps(cfg[n]))
         print('Next CLI calls a/e:',field,x)
     elif cmd=='route':
-        p,b=v
-        if min(len(p),len(b))<3 or len(set(p+b+'ae'))!=len(p+b)+2 or not set(p+b)<=procs.keys():
-            raise ValueError('Use disjoint active paths, at least 3 relays each')
-        primary,backup=p,b
+        p, = v
+        if len(p)<3 or len(set(p+'ae'))!=len(p)+2 or not set(p)<=procs.keys():
+            raise ValueError('Use at least three distinct active relays')
+        primary=p
         build()
     elif cmd=='build': build()
     elif cmd=='send': send(' '.join(v))
@@ -145,16 +142,12 @@ def execute(line):
         build()
         send(phrase,True)
     elif cmd=='security': sp.run(['build/security_tests'],check=True)
-    elif cmd=='fail':
-        if str(path(v[0])) not in json.loads(route.read_text())['relays']: raise ValueError('inactive relay')
-        stop(v[0])
-        send(' '.join(v[1:]) or phrase)
     elif cmd=='expire':
         execute('set record_ttl_seconds 120')
         execute('store '+v[0])
         time.sleep(121)
         execute('get')
-    else: print('list buckets find store get seed start stop set route build send size again restart security fail expire quit')
+    else: print('list buckets find store get seed start stop set route build send size again restart security expire quit')
 
 if __name__ == "__main__":
     try:
@@ -167,11 +160,11 @@ if __name__ == "__main__":
             execute('find e')
             execute('store test12')
             if not execute('get'): raise RuntimeError('DHT miss')
-            execute('route bcdj fghk')
+            execute('route bcdj')
             execute('send Привет 42')
             execute('again')
             execute('restart')
-            execute('fail c hello')
+            execute('stop c')
         else:
             while True:
                 try:

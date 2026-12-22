@@ -150,6 +150,11 @@ try:
     verify(os.environ.get("OVERLAY_LAB") and os.readlink("/proc/self/ns/net") !=
            os.environ["OVERLAY_LAB"], "use run_lab.sh")
     run("ip","link","set","lo","up")
+    import candidate
+    candidate.run(node,out/"candidate",delay=True)
+    tc("-s","qdisc","show","dev","lo")
+    tc("qdisc","del","dev","lo","root")
+    shutil.copyfile(out/"candidate/candidate.json",out/"candidate.json")
     commit = revision()
     (out/"manifest.json").write_text(json.dumps(dict(commit=commit, start=utc_now(),
         binary_sha256=hashlib.sha256(node.read_bytes()).hexdigest(), clock="monotonic_ns", N=20,
@@ -222,9 +227,12 @@ try:
     expect("SWITCHED ")
     verify(servers[victim].poll() is None, "restricted process died")
     tc("-s","filter","show","dev","lo","egress")
-    tc("qdisc","del","dev","lo","clsact")
     expect("READY ")
-    messages("after-cut",1,106)
+    messages("during-cut",1,106)
+    verify(servers[victim].poll() is None, "restricted process died before ACK")
+    log("restricted process alive after ACK")
+    tc("-s","filter","show","dev","lo","egress")
+    tc("qdisc","del","dev","lo","clsact")
     close()
     shutil.copyfile(out/"private-19"/"profiles.jsonl",out/"profiles.jsonl")
     shutil.copyfile(out/"private-0"/"message-history.jsonl",out/"history.jsonl")

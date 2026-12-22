@@ -69,7 +69,7 @@ for obs in observations:
     value=obs["value"]
     if obs["metric"]=="message_ms":
         check(hist[obs["id"]]==f'CONTROL-PANIN-9f2ad7-{obs["case"]}-{obs["seed"]}-{obs["index"]}',obs)
-        if obs["case"]=="after-cut":
+        if obs["case"] in ("during-cut","after-cut"):
             switched=next(e for e in reversed(events) if e.startswith("SWITCHED "))
             relays=[nodes[k] for k in switched.split("relays=")[1].strip(",").split(",")]
         check(len(relays)==3 and len(set(relays))==3 and 0 not in relays and 19 not in relays,relays)
@@ -126,6 +126,27 @@ for i in range(1,6):
             ("find-before-failure","find-after-keeper-failure","find-value-after-bootstrap-failure")]
     check(len(set(values))==1 and "replicas=3/3" in (keeper/"publish.log").read_text(),keeper)
     check("found=true" in (keeper/"find-node-after-bootstrap-failure.log").read_text(),keeper)
+if "--historical" not in sys.argv:
+    from candidate import verify
+    record=json.loads((lab/"candidate.json").read_text())
+    verify(record)
+    check(record["mode"]=="netem" and any("delay 120ms" in e for e in events),"candidate delay")
+    cut,=[o for o in observations if o.get("case")=="during-cut"]
+    restriction,=[s for s in events if s.startswith("restrict node=")]
+    victim=int(field(restriction,"node"))
+    port=field(restriction,"port")
+    add=events.index("tc filter add dev lo egress protocol ip flower ip_proto tcp dst_port "+port+" action drop")
+    remove=events.index("tc qdisc del dev lo clsact")
+    degraded=next(i for i,s in enumerate(events) if i>add and s.startswith("DEGRADED "))
+    switch=next(i for i,s in enumerate(events) if i>degraded and s.startswith("SWITCHED "))
+    send=events.index("send CONTROL-PANIN-9f2ad7-during-cut-106-0")
+    ack=next(i for i,s in enumerate(events) if s.startswith("app_ack ") and cut["id"] in s and "delivered=true" in s)
+    alive=events.index("restricted process alive after ACK")
+    check(add<degraded<switch<send<ack<alive<remove and victim not in relays,"delivery under filter")
+    check(any("dst_port "+port in e and "action drop" in e and re.search(r"dropped [1-9]",e)
+              for e in events[alive+1:remove]),"no packet drops before removal")
+    check(cut["id"] not in transit[victim],"blocked hop used")
+    print("Verified in-flight candidate failure and ACK under active packet filter.")
 passes=re.findall(r"^PASS (\d+) ",(base/"defense.log").read_text(encoding="utf-8"),re.M)
 check(sorted(map(int,passes))==list(range(1,17)),"defense checks")
 check("100% tests passed" in (base/"ct.log").read_text(),"ctest")

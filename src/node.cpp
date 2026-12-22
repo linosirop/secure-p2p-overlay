@@ -1019,7 +1019,7 @@ void build_tunnel(const Config& config, const char* route_path) {
     const auto json = RouteJson::parse(input);
     const auto ttl = route_ttl(json);
     const auto primary = relay_paths(json, "relays", true);
-    if (json.size() != 3 && !(json.size() == 4 && json.contains("fallback_relays"))) {
+    if (json.size() != 3) {
         throw std::runtime_error("route file has unexpected fields");
     }
     if (ttl == 0) throw std::runtime_error("invalid route TTL");
@@ -1251,9 +1251,8 @@ void send_tunnel_message(const Config& config, const char* route_path,
     if (!input) throw std::runtime_error(std::string("cannot open tunnel route: ") + route_path);
     const auto json = nlohmann::json::parse(input);
     (void)route_ttl(json);
-    const auto primary_paths = relay_paths(json, "relays", true);
-    const auto fallback_paths = relay_paths(json, "fallback_relays", false);
-    if (json.size() != (fallback_paths.empty() ? 3u : 4u)) {
+    (void)relay_paths(json, "relays", true);
+    if (json.size() != 3) {
         throw std::runtime_error("route file has unexpected fields");
     }
     const auto key = boost::uuids::string_generator{}(tunnel_id_text);
@@ -1267,40 +1266,10 @@ void send_tunnel_message(const Config& config, const char* route_path,
                                : boost::uuids::random_generator{}();
     RequestId message_id{};
     std::copy(uuid.begin(), uuid.end(), message_id.begin());
-    std::size_t ciphertext_bytes = 0;
-    try {
-        ciphertext_bytes = deliver(config, route, message_id, message_text);
-        std::cout << "app_ack message_id=" << id_string(message_id)
-                  << " delivered=true bytes=" << message_text.size()
-                  << " ciphertext_bytes=" << ciphertext_bytes << '\n';
-        return;
-    } catch (const std::exception& primary_error) {
-        if (fallback_paths.size() < 3) throw;
-        std::cerr << "tunnel degraded; trying configured fallback route: "
-                  << primary_error.what() << '\n';
-    }
-
-    auto replacement = make_tunnel_route(config, json,
-        fallback_paths);
-    open_tunnel(config, replacement);
-    save_route(config, replacement);
-    RouteJson recovered = {{"relays", fallback_paths},
-                           {"fallback_relays", primary_paths},
-                           {"destination", json["destination"]}, {"ttl_seconds", json["ttl_seconds"]}};
-    auto recovered_path = std::filesystem::path(route_path);
-    recovered_path.replace_filename(recovered_path.stem().string() + ".recovered.json");
-    std::ofstream recovered_output(recovered_path);
-    if (!recovered_output) throw std::runtime_error("could not write recovered route file");
-    recovered_output << recovered.dump(2) << '\n';
-    recovered_output.flush();
-    if (!recovered_output) throw std::runtime_error("could not persist recovered route file");
-    recovered_output.close();
-    ciphertext_bytes = deliver(config, replacement, message_id, message_text);
+    const auto ciphertext_bytes = deliver(config, route, message_id, message_text);
     std::cout << "app_ack message_id=" << id_string(message_id)
               << " delivered=true bytes=" << message_text.size()
-              << " ciphertext_bytes=" << ciphertext_bytes << " recovered=true old_tunnel="
-              << tunnel_id_text << " tunnel_id=" << tunnel_id_string(replacement.id)
-              << " route=" << recovered_path.string() << '\n';
+              << " ciphertext_bytes=" << ciphertext_bytes << '\n';
 }
 
 void close_tunnel(const Config& config, const char* first_relay_config,
