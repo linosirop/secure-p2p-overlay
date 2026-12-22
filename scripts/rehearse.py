@@ -11,11 +11,21 @@ ap.add_argument("--target",type=int,choices=range(19))
 ap.add_argument("--host",default="127.0.0.1")
 ap.add_argument("--logdir",type=Path,required=True)
 ap.add_argument("--quick",action="store_true")
+ap.add_argument("--keep-open",action="store_true")
+ap.add_argument("--tunnel-ttl",type=int,default=1800)
 a=ap.parse_args()
+if not 10<=a.tunnel_ttl<=3600:ap.error("tunnel TTL must be 10..3600 seconds")
 if not a.host.startswith("127.") or not a.phrase or '\n' in a.phrase:raise ValueError("invalid input")
 a.logdir.mkdir(parents=True,exist_ok=True)
 if os.readlink("/proc/self/ns/net")==os.environ.get("EXAM_PARENT_NET",os.readlink("/proc/self/ns/net")) or os.getuid()!=0: raise RuntimeError("Run via unshare -Urn")
 sp.run(["ip","link","set","lo","up"],check=True)
+if a.host!="127.0.0.1":
+    import ipaddress
+    ip=ipaddress.IPv4Address(a.host)
+    if not ip.is_loopback:raise ValueError("only loopback addresses")
+    sp.run(["ip","addr","add",a.host+"/32","dev","lo"],check=True)
+    sp.run(["ip","route","replace","local",a.host+"/32","dev","lo","src",a.host,"table","local"],check=True)
+Path("results").mkdir(exist_ok=True)
 root=Path(tempfile.mkdtemp(dir="results",prefix="exam-")).resolve()
 node="build/overlay_node"
 t=time.monotonic
@@ -51,7 +61,7 @@ def boot(i):
         while port in ports.values():port=available_port()
         ports[i]=port
         cfg.update(host=a.host,port=port,state_dir=str(state(i)),timeout_seconds=4,heartbeat_ms=300,
-                   tunnel_ttl=1800,record_ttl_seconds=300,pool_size=3,relay_count=3,max_connections=32)
+                   tunnel_ttl=a.tunnel_ttl,record_ttl_seconds=300,pool_size=3,relay_count=3,max_connections=32)
         config(i).write_text(json.dumps(cfg))
         ids[i]=cli(i,"id").strip()
     log=root/f"node-{i}.log"
@@ -83,11 +93,33 @@ def read(p,q):
         print(f"{t():.6f}",line.rstrip(),file=init)
         q.put((line.strip(),t()))
     q.put(("",t()))
+def refresh_display(line):
+    global route,tid
+    if line.startswith("READY "):
+        route=group(line)
+        tid=field(line,"id")
+
+def sync_pool():
+    # Pending heartbeat events can arrive while a person is reading the terminal.
+    old=tid
+    repairing=False
+    while True:
+        try:line,_=q.get_nowait()
+        except queue.Empty:break
+        if not line:raise RuntimeError("pool exited")
+        if line.startswith("DEGRADED "):repairing=True
+        if line.startswith("READY "):
+            refresh_display(line)
+            repairing=False
+    if repairing:expect("READY ")
+    if old!=tid:say("Обновлён маршрут после фоновой проверки",route,tid)
+
 def expect(prefix):
     deadline=t()+50
     while True:
         line,ts=q.get(timeout=max(0,deadline-t()))
         if not line or line.startswith("unconfirmed"):raise RuntimeError("pool: "+line)
+        refresh_display(line)
         if line.startswith(prefix):return line,ts
 def group(line):return [idx[x] for x in field(line,"relays").strip(",").split(",")]
 def begin():
@@ -280,6 +312,7 @@ def examine():
 def manual(line):
     global owner,route,tid,cap
     cmd,*v=shlex.split(line)
+    if cmd in ("list","send","again","fail"):sync_pool()
     if cmd=="help":
         say("keepers ИМЯ 1 2 | expire ИМЯ | номера хранителей от 1 до 3")
         say("list | find НОМЕР_ИЛИ_ID | store ИМЯ | get КЛЮЧ | send ТЕКСТ | again | fail 1..3 | security | history")
@@ -350,7 +383,7 @@ def manual(line):
     else:say("help")
 try:
     examine()
-    if not a.quick:
+    if not a.quick or a.keep_open:
         manual("help")
         while True:
             try:
