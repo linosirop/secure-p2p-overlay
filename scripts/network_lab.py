@@ -190,14 +190,21 @@ try:
 
     path = start("rating",101)
     capture = subprocess.Popen(["tcpdump","-Z","root","-i","lo","-s0","-U","-w",out/"relay.pcap",
-                                "tcp","port",str(ports[path[0]])],stderr=(out/"capture.log").open("w"))
-    time.sleep(.5)
-    verify(capture.poll() is None, "tcpdump failed")
+                                "tcp","port",str(ports[path[0]])],stderr=(out/"capture.log").open("w"),env=dict(os.environ,LC_ALL="C"))
+    deadline=time.monotonic()+20
+    while "listening on lo" not in (out/"capture.log").read_text(errors="replace"):
+        verify(capture.poll() is None and time.monotonic()<deadline, "tcpdump not ready, see capture.log")
+        time.sleep(.05)
+    log("capture ready on lo")
     messages("first",1,101)
     messages("warm",30,101)
+    deadline=time.monotonic()+15
+    while not (out/"relay.pcap").exists() or (out/"relay.pcap").stat().st_size<=1024:
+        verify(capture.poll() is None and time.monotonic()<deadline,"no captured packets")
+        time.sleep(.05)
     time.sleep(1.2)
     capture.send_signal(signal.SIGINT)
-    capture.wait()
+    verify(capture.wait(timeout=10)==0, "capture exited with error")
     blob=(out/"relay.pcap").read_bytes()
     verify(len(blob)>1024 and b"CONTROL-PANIN" not in blob, "invalid pcap")
     send_files()
