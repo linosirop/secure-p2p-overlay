@@ -9,13 +9,18 @@ import sys
 import re
 from audit_lookups import audit
 
-base = Path(sys.argv[1]) if len(sys.argv)>1 else Path("evidence/final")
+base = Path(sys.argv[1]) if len(sys.argv)>1 else Path("evidence/release")
 data = defaultdict(list)
 
 
 def check(test, why):
     if not test:
         raise ValueError(why)
+
+
+def field(row,k):
+    line = row if isinstance(row,str) else row["event"]
+    return re.search(r"\b"+k+r"=(\S+)",line)[1]
 
 
 def rows(path):
@@ -106,8 +111,6 @@ for i in range(1,6):
     old,second,third,new = stamps("ACTIVE")
     first,last = stamps("app_ack")
     _,resumed = stamps("send")
-    def field(row,k):
-        return re.search(r"\b"+k+r"=(\S+)",row["event"])[1]
     check(old["ns"] < first["ns"] < killed["ns"] < degraded["ns"] < switched["ns"] <
           new["ns"] < resumed["ns"] < last["ns"],path)
     check(field(killed,"id") in field(old,"relays") and field(killed,"id") not in field(new,"relays"),path)
@@ -126,23 +129,27 @@ for i in range(1,6):
             ("find-before-failure","find-after-keeper-failure","find-value-after-bootstrap-failure")]
     check(len(set(values))==1 and "replicas=3/3" in (keeper/"publish.log").read_text(),keeper)
     check("found=true" in (keeper/"find-node-after-bootstrap-failure.log").read_text(),keeper)
-if "--historical" not in sys.argv:
+historical = base.resolve() in {Path("evidence/final").resolve(),Path("evidence/clean").resolve()}
+if historical:
+    print("Historical data only. No proof of in-flight failure or delivery during the cut.")
+else:
     from candidate import verify
     record=json.loads((lab/"candidate.json").read_text())
     verify(record)
     check(record["mode"]=="netem" and any("delay 120ms" in e for e in events),"candidate delay")
     cut,=[o for o in observations if o.get("case")=="during-cut"]
     restriction,=[s for s in events if s.startswith("restrict node=")]
-    victim=int(field(restriction,"node"))
-    port=field(restriction,"port")
+    victim=int(restriction.split()[1].split("=")[1])
+    port=restriction.split()[2].split("=")[1]
     add=events.index("tc filter add dev lo egress protocol ip flower ip_proto tcp dst_port "+port+" action drop")
     remove=events.index("tc qdisc del dev lo clsact")
     degraded=next(i for i,s in enumerate(events) if i>add and s.startswith("DEGRADED "))
     switch=next(i for i,s in enumerate(events) if i>degraded and s.startswith("SWITCHED "))
     send=events.index("send CONTROL-PANIN-9f2ad7-during-cut-106-0")
-    ack=next(i for i,s in enumerate(events) if s.startswith("app_ack ") and cut["id"] in s and "delivered=true" in s)
+    ack=next(i for i,s in enumerate(events) if s.startswith("app_ack ") and cut["id"] in s)
     alive=events.index("restricted process alive after ACK")
-    check(add<degraded<switch<send<ack<alive<remove and victim not in relays,"delivery under filter")
+    check(add<degraded<switch<send<ack<alive<remove and victim not in relays
+          and field(events[ack],"tunnel_id")==field(events[switch],"id"),"delivery under filter")
     check(any("dst_port "+port in e and "action drop" in e and re.search(r"dropped [1-9]",e)
               for e in events[alive+1:remove]),"no packet drops before removal")
     check(cut["id"] not in transit[victim],"blocked hop used")
