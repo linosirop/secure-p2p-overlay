@@ -97,7 +97,7 @@ again
 Вернитесь в панель захвата, нажмите **Ctrl+C** и выполните:
 
 ```bash
-tcpdump -nn -r "$LOG_DIR/manual-relay.pcap" -c 5
+tcpdump -Z root -nn -r "$LOG_DIR/manual-relay.pcap" -c 5
 read -r -p 'Точная фраза после send: ' PHRASE
 if grep -aFq -- "$PHRASE" "$LOG_DIR/manual-relay.pcap"; then
     echo 'Фраза найдена'
